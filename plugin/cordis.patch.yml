@@ -1,0 +1,10 @@
+# 七秒之外（dsh-beyond7s-memory-plugin）的 bundle 挂载声明。
+# 安装后由 DSH 插件管理器负责插入、启用、停用和移除；
+# 不要手工把本文件复制到 profile 的 cordis.patch.yml。
+#
+# config 留空表示使用默认记忆根：<DSH_HOME>/memory。
+# 如需自定义，在插件页的配置里写 memoryRoot，不要在这里写开发机绝对路径。
+- insert:
+    - id: dsh-beyond7s-memory-plugin
+      name: 'dsh-beyond7s-memory-plugin'
+      config: {}

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Beyond 7s Memory">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#111c33"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2f4a"/>
+      <stop offset="1" stop-color="#162238"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+  <rect x="48" y="88" width="138" height="108" rx="18" fill="#0f1a2c" stroke="#1e6f9f" stroke-width="4" transform="rotate(-7 117 142)"/>
+  <rect x="66" y="66" width="142" height="108" rx="18" fill="url(#card)" stroke="#38bdf8" stroke-width="5"/>
+  <circle cx="92" cy="94" r="8" fill="#38bdf8"/>
+  <rect x="110" y="88" width="72" height="9" rx="4.5" fill="#bae6fd"/>
+  <rect x="92" y="120" width="96" height="8" rx="4" fill="#7c8ca3"/>
+  <rect x="92" y="140" width="76" height="8" rx="4" fill="#7c8ca3"/>
+  <path d="M92 160h54" stroke="#38bdf8" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="164" cy="160" r="5" fill="#fbbf24"/>
+</svg>

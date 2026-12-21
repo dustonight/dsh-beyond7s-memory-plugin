@@ -1,0 +1,2228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dsh 记忆面板</title>
+<style>
+  :root { --bg:#fafaf9; --fg:#1f2328; --muted:#6b7280; --line:#e5e7eb; --card:#fff; --accent:#3b82f6; --danger:#dc2626; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1a1b1e; --fg:#e6e6e6; --muted:#9ca3af; --line:#34363b; --card:#232529; --accent:#60a5fa; --danger:#f87171; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.6 system-ui,"Segoe UI","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; gap:12px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  h1 { font-size:16px; margin:0 8px 0 0; }
+  h2 { font-size:14px; margin:18px 0 6px; }
+  .stat { color:var(--muted); font-size:12px; }
+  .spacer { flex:1; }
+  .hint { font-size:12px; color:var(--muted); }
+  .wrap { display:grid; grid-template-columns:minmax(280px,380px) 1fr; height:calc(100vh - 58px); }
+  .wrap.full { grid-template-columns:1fr; }
+  .wrap.full .detail { display:none; }
+  .wrap.full .list { border-right:0; }
+  .wrap.full .filters { display:none; }
+  @media (max-width:820px) { .wrap { grid-template-columns:1fr; height:auto; } }
+  .list { border-right:1px solid var(--line); overflow:auto; padding:8px; }
+  .filters { display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap; }
+  input, select, button, textarea { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.danger { border-color:var(--danger); color:var(--danger); }
+  .item { padding:8px; border-radius:8px; cursor:pointer; border:1px solid transparent; }
+  .item:hover { background:var(--card); }
+  .item.active { background:var(--card); border-color:var(--accent); }
+  .item .body { font-size:13px; }
+  .item .meta { font-size:11px; color:var(--muted); margin-top:2px; }
+  .item .pick { float:left; margin:2px 8px 0 0; }
+  .item.selected { border-color:var(--accent); background:var(--card); }
+  .detail { overflow:auto; padding:16px 20px; }
+  .empty { color:var(--muted); padding:24px; text-align:center; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+  .kv { display:grid; grid-template-columns:88px 1fr; gap:4px 12px; margin:12px 0; }
+  .kv .k { color:var(--muted); font-size:12px; }
+  .quote { margin:6px 0; padding:8px 10px; border-left:3px solid var(--line); background:var(--card); border-radius:4px; font-size:13px; white-space:pre-wrap; }
+  .tag { display:inline-block; font-size:11px; border:1px solid var(--line); border-radius:999px; padding:0 8px; margin:0 4px 4px 0; color:var(--muted); }
+  .tag.warn { color:var(--danger); border-color:var(--danger); }
+  .toast { position:fixed; right:16px; bottom:16px; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px 12px; opacity:0; transition:opacity .2s; max-width:60vw; }
+  .toast.show { opacity:1; }
+  /* 内联对话框：DSH 应用内浏览器（webview disableDialogs:true）禁用 window.prompt/confirm，
+     所以所有需要输入的交互必须用页面内表单，不能用原生对话框。 */
+  .modal-mask { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:50; align-items:center; justify-content:center; }
+  .modal-mask.show { display:flex; }
+  .modal { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; min-width:320px; max-width:80vw; max-height:84vh; display:flex; flex-direction:column; box-shadow:0 10px 30px rgba(0,0,0,.25); }
+  .modal h2 { margin-top:0; flex:none; }
+  /* v0.4.8.8（P144）：设置项变多后弹窗会纵向超框——主体可滚动、标题与按钮固定可见。 */
+  .modal-body { overflow:auto; flex:1 1 auto; padding-right:6px; max-height:60vh; }
+  .modal .row { flex:none; margin-top:10px; }
+  .modal label { display:block; margin:8px 0 2px; }
+  .modal input, .modal textarea { display:block; width:100%; margin:2px 0 6px; }
+  .modal textarea { resize:vertical; }
+  .modal select { display:block; width:100%; margin:2px 0 6px; }
+  /* 合并弹窗：单选项与正文对齐（用户反馈 radio 与标题错位）。 */
+  .pickrow { display:flex; gap:8px; align-items:flex-start; padding:6px 8px; border:1px solid var(--line); border-radius:8px; margin:4px 0; cursor:pointer; }
+  .pickrow input { margin:3px 0 0; flex:none; }
+  .pickrow .t { flex:1; font-size:13px; }
+  .pickrow.on { border-color:var(--accent); }
+  /* 重要性星级：当前分值高亮（P6）。 */
+  .stars button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  /* 顶部 tab：记忆 / 待确认（候选转正闭环 v0.3.3）。 */
+  .tab { border:1px solid var(--line); background:transparent; }
+  .tab.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .cand .body { font-size:13px; }
+  .cand .why { font-size:12px; color:var(--muted); margin:2px 0 6px; }
+  /* 待确认页重构：行内不再放操作按钮（统一在右侧详情）；说明与自查建议默认折叠。 */
+  details.fold { margin-top:12px; border-top:1px solid var(--line); padding-top:8px; }
+  details.fold > summary { cursor:pointer; color:var(--muted); font-size:12px; user-select:none; }
+  .cand-help { display:none; margin:0 0 8px; }
+  .cand-help.show { display:block; }
+  /* v0.4.8.4（P136）：冲突案件详情里的"冲突方"分区。 */
+  .case-side { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:10px 0; background:var(--card); }
+  .case-side h2 { margin:0 0 6px; font-size:13px; color:var(--muted); }
+  .self-full { white-space:pre-wrap; font-size:13px; line-height:1.65; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; margin:8px 0; }
+  /* P86：启动时发现未完成写入的提示条（黄色，仅在待恢复时显示）。 */
+  .banner { display:none; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 14px; font-size:13px; background:rgba(255,196,0,.16); border-bottom:1px solid rgba(200,150,0,.5); }
+  .banner strong { color:#b8860b; }
+  .banner .hint { flex:1; min-width:200px; }
+  /* v0.5.8（D171）：用量 tab 的四窗口卡片与条形图（不引图表库）。 */
+  .usage-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; margin:8px 0 16px; }
+  .usage-card { border:1px solid var(--line); border-radius:10px; background:var(--card); padding:10px 12px; }
+  .usage-card .k { color:var(--muted); font-size:12px; }
+  .usage-card .v { font-size:24px; font-weight:600; line-height:1.2; margin:4px 0 2px; }
+  .usage-card .sub { color:var(--muted); font-size:11px; }
+  .usage-card.warn { border-color:var(--danger); }
+  .bar-row { display:grid; grid-template-columns:120px 1fr 92px; gap:8px; align-items:center; margin:5px 0; font-size:12px; }
+  .bar-row .label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bar-track { height:10px; background:var(--line); border-radius:999px; overflow:hidden; }
+  .bar-fill { height:100%; background:var(--accent); border-radius:999px; min-width:1px; }
+  .bar-row .num { text-align:right; color:var(--muted); white-space:nowrap; }
+  .usage-recent { font-size:12px; }
+  .usage-recent .r { display:grid; grid-template-columns:150px 90px 1fr 90px; gap:8px; padding:4px 0; border-bottom:1px solid var(--line); }
+  .usage-recent .r:last-child { border-bottom:0; }
+  @media (max-width:640px) { .bar-row { grid-template-columns:90px 1fr 78px; } .usage-recent .r { grid-template-columns:1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>记忆面板</h1>
+  <span class="tabs"><button id="tabCards" class="tab on">记忆</button><button id="tabCandidates" class="tab">待确认 <span id="candCount"></span></button><button id="tabL2" class="tab">画像</button><button id="tabConflicts" class="tab">有冲突 <span id="conflictCount"></span></button><button id="tabStaging" class="tab">暂存 <span id="stagingCount"></span></button><button id="tabSelf" class="tab">自我</button><button id="tabUsage" class="tab">用量</button><button id="tabSettings" class="tab">设置</button></span>
+  <span class="stat" id="versions"></span>
+  <span class="stat" id="stats">加载中…</span>
+  <button id="refresh" title="从磁盘重新读取（其他工作区/手工改文件后点这里）">刷新</button>
+  <button id="create" class="primary" title="手动新增一条记忆">新建记忆</button>
+  <button id="mergeSelected" disabled title="勾选至少两条记忆后合并（同一件事的不同说法）">合并所选 <span id="selCount"></span></button>
+  <button id="clearSelected" disabled title="清空当前勾选">重新选择</button>
+  <button id="invertSelected" disabled title="反转当前列表的勾选：已选的取消、未选的选中">反选</button>
+  <button id="auditBtn" title="检查整个记忆库（记忆卡 + 候选）里的重复、冲突和可疑条目；会调用一次轻量模型">自查记忆</button>
+  <span class="spacer"></span>
+  <label class="hint"><input type="checkbox" id="enabled"> 记忆开关</label>
+  <label class="hint"><input type="checkbox" id="readEnabled"> 读取注入</label>
+  <label class="hint"><input type="checkbox" id="writeEnabled"> 自动记录</label>
+  <select id="effort" title="检索策略：控制每轮是否主动检索、检索多深（与「记忆操作权限」是两个维度）">
+    <option value="economy">省流（不主动检索）</option>
+    <option value="balanced">标准（按需检索）</option>
+    <option value="thorough">强（每轮检索）</option>
+  </select>
+</header>
+<div class="banner" id="recoverBanner"></div>
+<div class="banner" id="l2bar" style="display:flex;background:transparent">
+  <label class="hint">记忆操作权限
+    <select id="autonomy" title="AI 对记忆的自主程度（D128）：请示只出建议；平衡自动做可逆操作；自主连不可逆也做非星标；全权连星标与不可逆都可做（留快照与日志）">
+      <option value="consult">请示：只出建议</option>
+      <option value="balanced">平衡：可逆自动</option>
+      <option value="autonomous">自主：非星标自动</option>
+      <option value="sovereign">全权：全部自动</option>
+    </select>
+  </label>
+  <label class="hint"><input type="checkbox" id="l2Inject"> 画像注入</label>
+  <label class="hint"><input type="checkbox" id="sensitiveRecall"> 里画像按需注入</label>
+  <label class="hint" title="在谷时窗口内自动整理：把新对话整理成 L1 卡片，并更新画像（L2）；不是只整理 L1。窗口时间、空闲条件在右侧「调度与预算…」里调。"><input type="checkbox" id="autoOrganize"> 谷时自动整理（记忆+画像）</label>
+  <button id="organizeSettings" title="窗口时间、空闲分钟、每日次数、合并批量、模型预算">调度与预算…</button>
+</div>
+<div class="wrap">
+  <div class="list">
+    <div class="filters">
+      <input id="q" placeholder="搜索记忆…" style="flex:1;min-width:110px">
+      <select id="fdomain">
+        <option value="">全部域</option><option value="user">用户</option><option value="self">自我</option><option value="relation">关系</option>
+      </select>
+      <select id="fstatus">
+        <option value="active" selected>active（默认）</option><option value="all">全部状态</option><option value="disabled">disabled</option><option value="refuted">refuted</option><option value="merged">merged</option><option value="archived">archived</option>
+      </select>
+    </div>
+    <div id="items" class="empty">暂无记忆</div>
+  </div>
+  <div class="detail" id="detail"><div class="empty">从左侧选择一条记忆</div></div>
+</div>
+<div class="toast" id="toast"></div>
+<div class="modal-mask" id="modal-mask"><div class="modal" id="modal"></div></div>
+<script>
+const API = '/dsh-memory/api';
+let state = { settings: {}, stats: {}, cards: [], candidates: [], reviews: [], dismissedReviews: [], l2: {}, conflicts: [], staging: [] };
+// v0.5.10（D175）：候选分诊结果只读缓存；默认先看“需要我看”，低优先分组折叠。
+let candidateGroup = 'needs_review';
+// v0.4.8.4（P136）：冲突案件改为「左侧列表 + 右侧详情」，详情单独缓存。
+let conflictDetailId = null;
+let conflictDetail = null;
+let view = 'cards';
+let currentId = null;
+// 多选集合：记忆区"合并所选"、候选区"合并后接受"（v0.3.7 P61-④）。只允许同域/同类型，由后端校验。
+const selected = new Set();      // 记忆卡
+const candSelected = new Set();  // 候选
+function visibleCards() {
+  const q = (document.getElementById('q').value || '').toLowerCase();
+  const domain = document.getElementById('fdomain').value;
+  const status = document.getElementById('fstatus').value;
+  return (state.cards || []).filter((c) => {
+    if (domain && c.domain !== domain) return false;
+    if (status && status !== 'all' && c.status !== status) return false;
+    if (q) {
+      const hay = String(c.body || '') + ' ' + (c.topic_keys || []).join(' ');
+      if (hay.toLowerCase().indexOf(q) < 0) return false;
+    }
+    return true;
+  });
+}
+function visibleCandidates() {
+  const mode = state.candidateFilter === 'rejected' ? 'rejected' : 'hypothesized';
+  const source = mode === 'rejected' ? (state.rejectedCandidates || []) : (state.candidates || []);
+  const filter = (document.getElementById('q').value || '').toLowerCase();
+  const triageMap = new Map(((state.triage && state.triage.records) || []).map((record) => [record.id, record]));
+  return source.filter((c) => {
+    if (mode === 'hypothesized' && state.triage && candidateGroup !== 'all') {
+      const record = triageMap.get(c.id);
+      if (candidateGroup === 'auto') {
+        if (!record || !record.autoEligible) return false;
+      } else if (!record || record.group !== candidateGroup) {
+        return false;
+      }
+    }
+    if (!filter) return true;
+    const hay = String(c.claim || '') + ' ' + (c.topic_keys || []).join(' ');
+    return hay.toLowerCase().indexOf(filter) >= 0;
+  });
+}
+// P65/P71：顶部「重新选择/反选」是唯一一组，按当前 tab 作用域生效（记忆→卡片，待确认→候选）。
+function updateSelectionButtons() {
+  const mergeBtn = document.getElementById('mergeSelected');
+  if (mergeBtn) {
+    mergeBtn.disabled = selected.size < 2;
+    document.getElementById('selCount').textContent = selected.size > 0 ? '（' + selected.size + '）' : '';
+  }
+  const cand = view === 'candidates';
+  const clearBtn = document.getElementById('clearSelected');
+  const invertBtn = document.getElementById('invertSelected');
+  if (clearBtn) clearBtn.disabled = (cand ? candSelected.size : selected.size) === 0;
+  if (invertBtn) invertBtn.disabled = (cand ? visibleCandidates() : visibleCards()).length === 0;
+  const candMerge = document.getElementById('candMerge');
+  if (candMerge) {
+    candMerge.disabled = candSelected.size < 2;
+    candMerge.textContent = '合并后接受（' + candSelected.size + '）';
+  }
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+// v0.3.12（D133）：记忆类型是可变元数据；这里列出可手动改的类型（event 会参与过期）。
+const MEMORY_TYPE_OPTIONS = [
+  ['fact', 'fact 事实'], ['preference', 'preference 偏好'], ['agreement', 'agreement 约定'],
+  ['event', 'event 事件'], ['self', 'self 自我'], ['relation', 'relation 关系'],
+];
+function typeOptionsHtml(current) {
+  return MEMORY_TYPE_OPTIONS.map(([value, label]) =>
+    '<option value="' + value + '"' + (value === current ? ' selected' : '') + '>' + label + '</option>').join('');
+}
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show';
+  // v0.4.8.11（P151）：提示停留更久，避免"点了没反应"其实是提示一闪而过。
+  setTimeout(() => { t.className = 'toast'; }, 3200);
+}
+async function api(path, opts = {}) {
+  const res = await fetch(API + path, {
+    headers: { 'content-type': 'application/json' },
+    method: opts.method || 'GET',
+    // v0.5.2（P162）：允许调用方传对象或已序列化字符串，避免 JSON.stringify 二次编码
+    // （二次编码会让服务端收到字符串而不是对象，`def.confirm`/`def.kind` 读不到、静默回默认值）。
+    body: opts.body === undefined || opts.body === null ? undefined : (typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body)),
+  });
+  const json = await res.json().catch(() => ({ ok: false, error: '响应不是 JSON' }));
+  return Object.assign({ _status: res.status }, json);
+}
+// 页面内对话框（替代 window.prompt/confirm：应用内浏览器禁用了原生对话框）
+function askForm(title, fields) {
+  return new Promise((resolve) => {
+    const mask = document.getElementById('modal-mask');
+    const box = document.getElementById('modal');
+    const body = '<div class="modal-body">' + fields.map((f) => {
+        // v0.5.0（P140）：只读提示行（例如"上次整理用量"），不生成输入框、不参与保存。
+        if (f.hint) {
+          return '<div class="hint" style="margin:4px 0 10px;white-space:pre-wrap">' + esc(f.label) + '</div>';
+        }
+        // v0.4.8.6（P139）：支持布尔开关（后台思考等）。
+        if (f.checkbox) {
+          return '<label class="hint" style="display:flex;gap:8px;align-items:center;margin:6px 0 10px"><input type="checkbox" id="mf-' + f.key + '"' + (f.value ? ' checked' : '') + '> ' + esc(f.label) + '</label>';
+        }
+        const control = f.options
+          ? '<select id="mf-' + f.key + '">' +
+              f.options.map((o) => {
+                const value = typeof o === 'string' ? o : o.value;
+                const label = typeof o === 'string' ? o : (o.label || o.value);
+                return '<option value="' + esc(value) + '"' + (String(f.value || '') === String(value) ? ' selected' : '') + '>' + esc(label) + '</option>';
+              }).join('') +
+            '</select>'
+          : f.multiline
+            ? '<textarea id="mf-' + f.key + '" rows="3">' + esc(f.value || '') + '</textarea>'
+            : '<input id="mf-' + f.key + '" value="' + esc(f.value || '') + '">';
+        return '<label class="hint">' + esc(f.label) + '</label>' + control;
+      }).join('') + '</div>' +
+      '<div class="row"><button class="primary" id="modal-ok">确定</button><button id="modal-cancel">取消</button></div>';
+    box.innerHTML = '<h2>' + esc(title) + '</h2>' + body;
+    mask.className = 'modal-mask show';
+    const close = (value) => { mask.className = 'modal-mask'; resolve(value); };
+    document.getElementById('modal-ok').onclick = () => {
+      const out = {};
+      for (const f of fields) {
+        if (f.hint) { out[f.key] = null; continue; }
+        const el = document.getElementById('mf-' + f.key);
+        out[f.key] = f.checkbox ? !!el.checked : el.value;
+      }
+      close(out);
+    };
+    document.getElementById('modal-cancel').onclick = () => close(null);
+    mask.onclick = (e) => { if (e.target === mask) close(null); };
+    const first = document.getElementById('mf-' + fields[0].key);
+    if (first) setTimeout(() => first.focus(), 0);
+  });
+}
+function askConfirm(title, message) {
+  return new Promise((resolve) => {
+    const mask = document.getElementById('modal-mask');
+    const box = document.getElementById('modal');
+    box.innerHTML = '<h2>' + esc(title) + '</h2><div class="hint">' + esc(message) + '</div>' +
+      '<div class="row"><button class="danger" id="modal-ok">确定</button><button id="modal-cancel">取消</button></div>';
+    mask.className = 'modal-mask show';
+    const close = (v) => { mask.className = 'modal-mask'; resolve(v); };
+    document.getElementById('modal-ok').onclick = () => close(true);
+    document.getElementById('modal-cancel').onclick = () => close(false);
+    mask.onclick = (e) => { if (e.target === mask) close(false); };
+  });
+}
+async function load() {
+  // v0.4.8.11（P151）：单个接口失败不再让整次刷新中断——否则"忽略/接受"会看起来毫无反应。
+  const failures = [];
+  const get = async (path) => {
+    try { return await api(path); } catch (err) { failures.push(path + '（' + String((err && err.message) || err) + '）'); return null; }
+  };
+  const st = await get('/state');
+  if (st) state = st;
+  const cand = await get('/candidates');
+  if (cand) { state.candidates = cand.candidates || []; state.candCounts = cand.counts || {}; }
+  // v0.5.10（D175）：候选分诊只读预览（失败不影响候选区）。
+  const triage = await get('/candidates/triage');
+  if (triage) state.triage = triage;
+  // v0.5.8（D171）：后台调用 token 用量（四窗口 + 按任务/模型）。
+  const usage = await get('/usage');
+  if (usage) state.usage = usage;
+  // v0.4.0：画像 / 冲突案件 / L3 暂存（D135-D140）。
+  const l2res = await get('/l2');
+  if (l2res) state.l2 = l2res.kinds || {};
+  // v0.4.8.4（P136）：案件列表取全部状态（含已裁决/已忽略），详情栏单独拉取。
+  const cf = await get('/conflicts?status=all');
+  if (cf) state.conflicts = cf.cases || [];
+  if (conflictDetailId) {
+    const stillThere = (state.conflicts || []).some((item) => item.id === conflictDetailId);
+    if (!stillThere) { conflictDetailId = null; conflictDetail = null; }
+    else {
+      const detail = await get('/conflicts/' + encodeURIComponent(conflictDetailId));
+      if (detail) conflictDetail = (detail && detail.case) || null;
+    }
+  }
+  const stg = await get('/staging');
+  if (stg) state.staging = stg.sessions || [];
+  const rej = await get('/candidates?status=rejected');
+  if (rej) state.rejectedCandidates = rej.candidates || [];
+  const revs = await get('/reviews');
+  if (revs) state.reviews = revs.reviews || [];
+  const dis = await get('/reviews?status=dismissed');
+  if (dis) state.dismissedReviews = dis.reviews || [];
+  // v0.5.0（P140/D162）：取最近整理记录，用于「调度与预算…」显示上次实际用量。
+  const runs = await get('/runs');
+  if (runs) state.runs = (runs.runs || []).slice(0, 20);
+  else state.runs = [];
+  // v0.5.0（D163）：自我区（只读 + 一键清空）。
+  const selfRes = await get('/self');
+  if (selfRes) state.self = selfRes;
+  else state.self = state.self || null;
+  // P65：加载后剪除已不存在的勾选，避免"合并所选（N）"计数与列表不一致。
+  const cardIds = new Set((state.cards || []).map((c) => c.id));
+  for (const id of [...selected]) if (!cardIds.has(id)) selected.delete(id);
+  const candIds = new Set([...(state.candidates || []), ...(state.rejectedCandidates || [])].map((c) => c.id));
+  for (const id of [...candSelected]) if (!candIds.has(id)) candSelected.delete(id);
+  try {
+    renderStats();
+    renderSettings();
+    renderTabs();
+    renderRecoveryBanner();
+    maybePromptRecovery();
+    renderList();
+  } catch (err) {
+    toast('界面刷新出错：' + String((err && err.message) || err));
+  }
+  if (failures.length) toast('部分数据刷新失败：' + failures.join('、') + '（显示的是上次数据）');
+}
+// P86：未完成写入的恢复入口（后端启动时扫描 ops/ 残留）。
+let recoveryPrompted = false;
+function renderRecoveryBanner() {
+  const el = document.getElementById('recoverBanner');
+  if (!el) return;
+  // v0.6.5（P1-1）：初始化失败常驻，不把“空记忆”伪装成正常；写入口由服务端拒绝。
+  const readyError = state && state.readyError;
+  if (readyError) {
+    el.style.display = 'flex';
+    el.innerHTML = '<strong>⚠ 记忆库初始化失败</strong>' +
+      '<span class="hint">当前处于只读保护：卡片写入与审计事件都会被拒绝，面板可能显示不完整。修复权限/磁盘后点「重试初始化」；不要急着删记忆目录。</span>' +
+      '<button class="primary" data-rec="retry-init">重试初始化</button>';
+    el.querySelectorAll('button[data-rec]').forEach((b) => {
+      b.onclick = () => onRecoveryButton(b.getAttribute('data-rec'));
+    });
+    return;
+  }
+  const ops = (state && state.ops) || {};
+  const pending = Number(ops.pending) || 0;
+  const warnings = (state && Array.isArray(state.warnings)) ? state.warnings : [];
+  if (!pending && !warnings.length) {
+    el.style.display = 'none';
+    el.innerHTML = '';
+    return;
+  }
+  if (!pending) {
+    el.style.display = 'flex';
+    el.innerHTML = '<strong>⚠ 数据告警</strong>' +
+      '<span class="hint">有文件被跳过或保留：' + warnings.map((w) => esc(String(w))).join('<br>') +
+      '（详见 logs/plugin.log；不会自动删卡或删原文件）</span>';
+    return;
+  }
+  el.style.display = 'flex';
+  el.innerHTML = '<strong>⚠ 有 ' + pending + ' 项写入未完成</strong>' +
+    '<span class="hint">上次写入可能被中断，卡片与事件记录可能对不上。修复只处理能确定的情况，其余仅报告，不会删卡。</span>' +
+    '<button class="primary" data-rec="recover">立即修复</button>' +
+    '<button data-rec="details">查看详情</button>' +
+    '<button data-rec="dismiss">忽略本次</button>';
+  el.querySelectorAll('button[data-rec]').forEach((b) => {
+    b.onclick = () => onRecoveryButton(b.getAttribute('data-rec'));
+  });
+}
+async function onRecoveryButton(kind) {
+  if (kind === 'retry-init') {
+    const res = await api('/retry-init', { method: 'POST', body: {} });
+    toast(res.ok ? '初始化已恢复' : '重试失败：' + (res.error || '未知错误'));
+    await load();
+    return;
+  }
+  if (kind === 'dismiss') {
+    const res = await api('/ops/dismiss', { method: 'POST', body: {} });
+    toast(res.ok ? '已归档本次待恢复项（仍可在 ops-resolved 里找回）' : '操作失败：' + (res.error || '未知错误'));
+    await load();
+    return;
+  }
+  if (kind === 'details') {
+    const res = await api('/ops');
+    const items = (res && res.items) || [];
+    await askConfirm('待恢复事务', items.length
+      ? items.map((it) => '· ' + (it.kind || '?') + ' ' + (it.claimId || it.opId) + ' → ' + (it.action || '?') +
+          (it.reason ? '（' + it.reason + '）' : '')).join('\n')
+      : '没有检测到待恢复的事务。');
+    return;
+  }
+  const res = await api('/ops/recover', { method: 'POST', body: {} });
+  toast(res.ok
+    ? ('已修复 ' + (res.applied || 0) + ' 项，归档 ' + (res.archived || 0) + ' 项，需人工确认 ' + (res.reported || 0) + ' 项')
+    : '修复失败：' + (res.error || '未知错误'));
+  await load();
+}
+function maybePromptRecovery() {
+  if (recoveryPrompted) return;
+  const ops = (state && state.ops) || {};
+  if (!ops.needsRecovery) return;
+  recoveryPrompted = true;
+  askConfirm('检测到未完成写入', '上次写入可能被中断，有 ' + (ops.pending || 0) +
+    ' 项操作没有确认完成。现在检查并修复吗？修复只处理能确定的情况，其余只会报告（不会删卡）。')
+    .then((go) => { if (go) onRecoveryButton('recover'); });
+}
+function renderTabs() {
+  // v0.5.15：八个 tab（记忆/待确认/画像/有冲突/暂存/自我/用量/设置）。
+  const map = { cards: 'tabCards', candidates: 'tabCandidates', l2: 'tabL2', usage: 'tabUsage', conflicts: 'tabConflicts', staging: 'tabStaging', self: 'tabSelf', settings: 'tabSettings' };
+  for (const key of Object.keys(map)) {
+    const el = document.getElementById(map[key]);
+    if (el) el.className = 'tab' + (view === key ? ' on' : '');
+  }
+  const counts = state.candCounts || {};
+  const n = counts.hypothesized != null ? counts.hypothesized : (state.candidates || []).length;
+  document.getElementById('candCount').textContent = n > 0 ? '（' + n + '）' : '';
+  const cases = state.conflicts || [];
+  const conflictCount = document.getElementById('conflictCount');
+  const openCases = cases.filter((c) => c.status === 'open').length;
+  if (conflictCount) conflictCount.textContent = openCases > 0 ? '（' + openCases + '）' : '';
+  const pendingSessions = (state.staging || []).filter((s) => (s.pending || 0) > 0);
+  const stagingCount = document.getElementById('stagingCount');
+  if (stagingCount) stagingCount.textContent = pendingSessions.length > 0 ? '（' + pendingSessions.length + '）' : '';
+}
+async function refreshFromDisk() {
+  const res = await api('/reload', { method: 'POST' });
+  await load();
+  toast(res.ok ? '已从磁盘刷新（共 ' + ((res.stats && res.stats.total) || 0) + ' 条）' : '刷新失败');
+}
+async function createCard() {
+  const form = await askForm('新建记忆', [
+    { key: 'body', label: '命题（一句话，例如：用户早上只喝冰美式）', multiline: true },
+    { key: 'keys', label: '话题关键词（可选，用顿号或逗号分隔）' },
+  ]);
+  if (!form) return;
+  const body = String(form.body || '');
+  if (!body.trim()) return;
+  const topic_keys = String(form.keys || '')
+    .split(/[、,，;；\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const res = await api('/cards', { method: 'POST', body: { body: body.trim(), topic_keys } });
+  toast(res.ok ? '已新建记忆' : '失败：' + (res.error || '未知错误'));
+  await load();
+  if (res.ok && res.card) openDetail(res.card.id);
+}
+function renderStats() {
+  const s = state.stats || {};
+  const d = s.byDomain || {};
+  document.getElementById('stats').textContent =
+    '共 ' + (s.total || 0) + ' 条 · 用户 ' + (d.user || 0) + ' / 自我 ' + (d.self || 0) + ' / 关系 ' + (d.relation || 0);
+  const v = state.versions || {};
+  if (v.plugin) {
+    document.getElementById('versions').textContent =
+      '插件 v' + v.plugin + ' · DSH ' + (v.dsh || '未知') + (v.compat ? '（适配 ' + v.compat + '）' : '');
+  }
+}
+function renderSettings() {
+  const s = state.settings || {};
+  document.getElementById('enabled').checked = !!s.enabled;
+  document.getElementById('readEnabled').checked = !!s.readEnabled;
+  document.getElementById('writeEnabled').checked = !!s.writeEnabled;
+  document.getElementById('effort').value = s.retrievalEffort || 'balanced';
+  // v0.4.0（D128/D135-D140）：自治档、画像开关、调度开关。
+  const autonomy = document.getElementById('autonomy');
+  if (autonomy) autonomy.value = s.memoryAutonomy || 'balanced';
+  const l2Inject = document.getElementById('l2Inject');
+  if (l2Inject) l2Inject.checked = !!s.l2InjectionEnabled;
+  const sensitive = document.getElementById('sensitiveRecall');
+  if (sensitive) sensitive.checked = s.sensitiveRecallEnabled !== false;
+  const auto = document.getElementById('autoOrganize');
+  if (auto) auto.checked = !!s.organizeAutoEnabled;
+}
+function renderList() {
+  const wrap = document.querySelector('.wrap');
+  if (wrap) wrap.classList.toggle('full', view === 'usage' || view === 'settings');
+  if (view === 'candidates') { renderCandidates(); return; }
+  if (view === 'l2') { renderL2(); return; }
+  if (view === 'usage') { renderUsage(); return; }
+  if (view === 'settings') { renderSettingsPanel(); return; }
+  if (view === 'conflicts') { renderConflicts(); return; }
+  if (view === 'staging') { renderStaging(); return; }
+  if (view === 'self') { renderSelf(); return; }
+  const items = visibleCards();
+  const box = document.getElementById('items');
+  if (!items.length) { box.className = 'empty'; box.textContent = '暂无记忆'; return; }
+  box.className = '';
+  box.innerHTML = items.map((c) =>
+    '<div class="item' + (selected.has(c.id) ? ' selected' : '') + '" data-id="' + esc(c.id) + '">' +
+      '<input class="pick" type="checkbox" data-pick="' + esc(c.id) + '"' + (selected.has(c.id) ? ' checked' : '') + '>' +
+      '<div class="body">' + esc(c.body) + '</div>' +
+      '<div class="meta">' + esc(c.domain) + ' · ' + esc(c.status) + ' · ' + esc(c.type) +
+        (c.importance_user != null ? ' · ★' + c.importance_user : '') + '</div>' +
+    '</div>').join('');
+  Array.from(box.querySelectorAll('.item')).forEach((el) => {
+    el.onclick = () => openDetail(el.getAttribute('data-id'));
+  });
+  Array.from(box.querySelectorAll('input[data-pick]')).forEach((el) => {
+    el.onclick = (event) => {
+      event.stopPropagation();
+      const id = el.getAttribute('data-pick');
+      if (el.checked) selected.add(id); else selected.delete(id);
+      updateSelectionButtons();
+      renderList();
+    };
+  });
+  updateSelectionButtons();
+}
+// v0.5.0（D163）：自我区——AI 对自己的认识（四段）+ 日记/做梦。用户只读，只能一键清空。
+// v0.5.4（P168）：改为主从布局（左列表、右详情）；没有助手样本时明确提示"无材料"，不再让模型空想。
+let selfSelection = null;
+const SELF_STANCE_TITLES = { describe: '我是谁', aspire: '我想成为谁', refuse: '我不想成为谁', progress: '我觉得自己做到了多少' };
+const SELF_STANCES = ['describe', 'aspire', 'refuse', 'progress'];
+function selfSelect(kind, key) {
+  selfSelection = { kind, key: String(key) };
+  renderSelf();
+}
+function renderSelfDetail(data) {
+  const detail = document.getElementById('detail');
+  const st = (data && data.state) || null;
+  const entries = (st && Array.isArray(st.entries)) ? st.entries : [];
+  const sections = (st && st.sections) || {};
+  const hasSections = ['describe', 'aspire', 'refuse', 'progress'].some((k) => String(sections[k] || '').trim());
+  const journals = (data && Array.isArray(data.journals)) ? data.journals : [];
+  const samples = (data && data.samples) || { count: 0, lastAt: null };
+  // 保留 detail 类名：用量视图靠 .wrap.full .detail 隐藏右栏，清空类名会让旧详情串到用量下方。
+  detail.className = 'detail';
+  if (!selfSelection) {
+    detail.innerHTML = '<h2>自我区</h2>' +
+      '<p class="hint">AI 对自己的认识（描述 / 期许 / 拒绝 / 进度）。v0.6.0 起是四段整页长文；旧条目退到依据层，连续两次回顾后自动归档。用户可以反驳它，面板里只能清空。</p>' +
+      (hasSections
+        ? '<div class="self-full">' + SELF_STANCES.map((k) => '<strong>' + SELF_STANCE_TITLES[k] + '</strong><br>' + esc(sections[k] || '（暂无）') + '<br><br>').join('') + '</div>'
+        : '<div class="hint">还没有生成四段长文；回顾一次后会生成。当前仍有 ' + entries.length + ' 条旧条目。</div>') +
+      '<div class="row" style="margin-top:10px">' +
+        '<span class="hint">助手样本：' + samples.count + ' 条' + (samples.lastAt ? '（最近 ' + esc(String(samples.lastAt).slice(0, 16).replace('T', ' ')) + '）' : '') + '</span>' +
+        '<span class="hint">依据条目：' + entries.length + ' 条 · 日记/做梦：' + journals.length + ' 篇</span>' +
+      '</div>' +
+      (samples.count === 0 && entries.length === 0 && !hasSections
+        ? '<div class="row" style="margin-top:10px"><span class="hint" style="color:var(--warn,#b45309)">还没有可回顾的材料：自我任务会跳过生成，不会写空想日记。先正常对话积累一些助手样本。</span></div>'
+        : '');
+    return;
+  }
+  if (selfSelection.kind === 'section') {
+    const key = selfSelection.key;
+    detail.innerHTML = '<h2>' + esc(SELF_STANCE_TITLES[key] || '自我') + '</h2>' +
+      '<div class="self-full">' + esc(sections[key] || '（暂无）') + '</div>' +
+      '<div class="row" style="margin-top:8px"><span class="hint">四段长文 · 版本 ' + esc(String((st && st.version) || 0)) + '</span></div>';
+    return;
+  }
+  if (selfSelection.kind === 'journal') {
+    const j = journals.find((x) => x.file === selfSelection.key);
+    if (!j) { selfSelection = null; renderSelfDetail(data); return; }
+    detail.innerHTML = '<h2>' + (j.kind === 'dream' ? '做梦' : '日记') + ' · ' + esc(j.date || '') + '</h2>' +
+      '<div class="row"><span class="hint">' + (j.chars || 0) + ' 字 · ' + esc(j.file || '') + '</span></div>' +
+      '<div class="self-full">' + esc(j.text || '') + '</div>';
+    return;
+  }
+  const entry = entries[Number(selfSelection.key)];
+  if (!entry) { selfSelection = null; renderSelfDetail(data); return; }
+  const meta = [esc(entry.basis || 'self-defined'), '置信 ' + esc(entry.confidence || ''), '状态 ' + esc(entry.status || 'active')];
+  if (entry.progress != null) meta.push('进度 ' + entry.progress + '/3');
+  if (entry.since) meta.push('始于 ' + esc(String(entry.since).slice(0, 10)));
+  if (entry.last_checked) meta.push('上次校验 ' + esc(String(entry.last_checked).slice(0, 10)));
+  let html = '<h2>' + esc(SELF_STANCE_TITLES[entry.stance] || '自我') + '</h2>' +
+    '<div class="self-full">' + esc(entry.statement || '') + '</div>' +
+    '<div class="row" style="margin-top:8px"><span class="hint">' + meta.join(' · ') + '</span></div>';
+  if (entry.check) html += '<div class="row" style="margin-top:8px"><span class="hint">自检：' + esc(entry.check) + '</span></div>';
+  const obs = Array.isArray(entry.observations) ? entry.observations : [];
+  if (obs.length) {
+    html += '<div class="row" style="margin-top:10px"><strong>观察记录（' + obs.length + '）</strong></div>' +
+      obs.map((o) => '<div class="item"><div class="body">' + esc(String((o && (o.note || o.text || o.summary)) || '')) + '</div>' +
+        '<div class="meta">' + esc(String((o && (o.at || o.date)) || '')) + '</div></div>').join('');
+  }
+  detail.innerHTML = html;
+}
+function renderSelf() {
+  const box = document.getElementById('items');
+  const data = (state && state.self) || null;
+  const st = (data && data.state) || null;
+  const entries = (st && Array.isArray(st.entries)) ? st.entries : [];
+  const journals = (data && Array.isArray(data.journals)) ? data.journals : [];
+  const samples = (data && data.samples) || { count: 0, lastAt: null };
+  const sections = (st && st.sections) || {};
+  const hasSections = SELF_STANCES.some((k) => String(sections[k] || '').trim());
+  const byStance = { describe: [], aspire: [], refuse: [], progress: [] };
+  for (const e of entries) (byStance[e.stance] || byStance.describe).push(e);
+  box.className = '';
+  let html = '<div class="row" style="margin-bottom:8px"><strong>自我区</strong><span class="hint">版本 ' + esc(String((st && st.version) || 0)) + ' · 样本 ' + samples.count + ' 条' + (hasSections ? ' · 四段长文' : '') + '</span></div>';
+  if (samples.count === 0 && entries.length === 0 && !hasSections) {
+    html += '<div class="row"><span class="hint" style="color:var(--warn,#b45309)">没有可回顾的材料：自我任务会跳过生成，先正常对话积累样本。</span></div>';
+  }
+  if (hasSections) {
+    for (const key of SELF_STANCES) {
+      const active = selfSelection && selfSelection.kind === 'section' && selfSelection.key === key;
+      html += '<div class="item' + (active ? ' active' : '') + '" data-self-section="' + key + '">' +
+        '<div class="body">' + SELF_STANCE_TITLES[key] + '</div>' +
+        '<div class="meta">' + esc(String(sections[key] || '（暂无）').slice(0, 80)) + (String(sections[key] || '').length > 80 ? '…' : '') + '</div></div>';
+    }
+    if (entries.length) {
+      html += '<div class="row" style="margin-top:12px"><strong>依据条目（' + entries.length + '）</strong><span class="hint">连续两次回顾后自动归档</span></div>';
+    }
+  } else {
+    for (const key of SELF_STANCES) {
+      const list = byStance[key] || [];
+      html += '<div class="row" style="margin-top:12px"><strong>' + SELF_STANCE_TITLES[key] + '（' + list.length + '）</strong></div>';
+      if (!list.length) { html += '<div class="hint" style="padding:4px 0">（暂无）</div>'; continue; }
+      for (const e of list) {
+        const globalIndex = entries.indexOf(e);
+        const active = selfSelection && selfSelection.kind === 'entry' && Number(selfSelection.key) === globalIndex;
+        const meta = [];
+        if (e.progress != null) meta.push('进度 ' + e.progress + '/3');
+        meta.push(esc(e.basis || 'self-defined'));
+        html += '<div class="item' + (active ? ' active' : '') + '" data-self-entry="' + globalIndex + '">' +
+          '<div class="body">' + esc(String(e.statement || '').slice(0, 60)) + '</div>' +
+          '<div class="meta">' + meta.join(' · ') + '</div></div>';
+      }
+    }
+  }
+  html += '<div class="row" style="margin-top:16px"><strong>日记与做梦（' + journals.length + '）</strong></div>';
+  if (!journals.length) html += '<div class="hint" style="padding:4px 0">（还没有。有样本后，AI 会在允许的时段里自己写。）</div>';
+  else for (const j of journals) {
+    const active = selfSelection && selfSelection.kind === 'journal' && selfSelection.key === j.file;
+    html += '<div class="item' + (active ? ' active' : '') + '" data-self-journal="' + esc(j.file) + '">' +
+      '<div class="body">' + esc(String(j.text || '').slice(0, 60)) + '</div>' +
+      '<div class="meta">' + (j.kind === 'dream' ? '做梦' : '日记') + ' · ' + esc(j.date || '') + ' · ' + (j.chars || 0) + ' 字</div></div>';
+  }
+  html += '<div class="row" style="margin-top:16px"><button class="danger" id="selfClear">清空自我区…</button>' +
+    '<span class="hint">先备份整个 memory/self 目录，再重建为空；不可只删单条（自我区归 AI，用户主权=清空）。</span></div>';
+  // v0.5.0 阶段 5（D164）：手动触发（活动时段外也可点）；显示上次时间与降量状态。
+  const taskState = (st && st.task_state) || {};
+  const lastLabel = (value) => value ? String(value).slice(0, 16).replace('T', ' ') : '还没写过';
+  html += '<div class="row" style="margin-top:14px"><strong>手动触发</strong>' +
+    '<button data-selftask="diary">写一篇日记</button>' +
+    '<button data-selftask="dream">做场梦</button>' +
+    '<button data-selftask="review">回顾一次</button>' +
+    '<span class="hint">日记 ' + lastLabel(st && st.last_journal_at) + ' · 做梦 ' + lastLabel(st && st.last_dream_at) + ' · 回顾 ' + lastLabel(st && st.last_review_at) + '</span></div>';
+  const adapted = ['diary', 'dream', 'review'].map((k) => {
+    const s = taskState[k] || {};
+    return (Number(s.adapted) || 0) > 0 ? k + ' 已自动降量' : '';
+  }).filter(Boolean);
+  if (adapted.length) html += '<div class="row"><span class="hint" style="color:var(--warn,#b45309)">上次被截断：' + adapted.join('、') + '（连续成功后自动恢复）</span></div>';
+  html += '<div class="row" style="margin-top:12px"><button id="selfBudget">摘要与深读预算…</button>' +
+    '<span class="hint">日记/做梦会读用户消息摘要；点名深读时默认最多取 5 条原文。</span></div>';
+  box.innerHTML = html;
+  box.querySelectorAll('[data-self-section]').forEach((el) => {
+    el.onclick = () => selfSelect('section', el.getAttribute('data-self-section'));
+  });
+  box.querySelectorAll('[data-self-entry]').forEach((el) => {
+    el.onclick = () => selfSelect('entry', el.getAttribute('data-self-entry'));
+  });
+  box.querySelectorAll('[data-self-journal]').forEach((el) => {
+    el.onclick = () => selfSelect('journal', el.getAttribute('data-self-journal'));
+  });
+  const clearBtn = box.querySelector('#selfClear');
+  if (clearBtn) clearBtn.onclick = async () => {    const ok = await askConfirm('清空自我区', '会把 memory/self 整个目录备份到 memory/backups/，然后重建为空状态。确定吗？');
+    if (!ok) return;
+    const res = await api('/self/clear', { method: 'POST', body: JSON.stringify({ confirm: true, reason: 'user clicked clear' }) });
+    if (res.ok) toast('已清空' + (res.entries_cleared != null ? '（原 ' + res.entries_cleared + ' 条，备份 ' + ((res.backup || '').split(/[\\/]/).pop() || '') + '）' : ''));
+    else toast('清空失败：' + String(res.error || res._status || ''));
+    await load();
+  };
+  const budgetBtn = box.querySelector('#selfBudget');
+  if (budgetBtn) budgetBtn.onclick = async () => {
+    const s = state.settings || {};
+    const form = await askForm('自我区摘要与深读预算', [
+      { key: 'tokens', label: '生成用户消息摘要的输出额度（tokens，100–2000）', value: s.selfDigestMaxTokens != null ? s.selfDigestMaxTokens : 400 },
+      { key: 'messages', label: '每次最多摘要多少条用户消息（1–20）', value: s.selfDigestMaxMessages != null ? s.selfDigestMaxMessages : 20 },
+      { key: 'deep', label: '每次日记/做梦最多深读几条原文（1–5）', value: s.selfDeepReadMax != null ? s.selfDeepReadMax : 5 },
+    ]);
+    if (!form) return;
+    const num = (value) => Number(String(value).trim());
+    await saveL2Setting({
+      selfDigestMaxTokens: num(form.tokens),
+      selfDigestMaxMessages: num(form.messages),
+      selfDeepReadMax: num(form.deep),
+    }, '摘要与深读预算已保存');
+  };
+  // v0.5.0 阶段 5（D164）：手动触发日记/做梦/自我回顾（不受活动时段限制）。
+  box.querySelectorAll('button[data-selftask]').forEach((btn) => {
+    btn.onclick = async () => {
+      const kind = btn.getAttribute('data-selftask');
+      btn.disabled = true;
+      const label = kind === 'diary' ? '日记' : kind === 'dream' ? '做梦' : '自我回顾';
+      toast('正在' + label + '……');
+      const res = await api('/self/task', { method: 'POST', body: JSON.stringify({ kind }) });
+      btn.disabled = false;
+      if (res.ok) {
+        if (res.skipped === 'no_material') {
+          toast(String(res.message || '还没有可回顾的材料，这次没有生成。'));
+        } else if (kind === 'review') {
+          const archived = res.archived != null ? res.archived : 0;
+          toast('回顾完成：四段长文已更新' + (archived ? '，旧条目归档 ' + archived + ' 条' : '') + (res.note ? '（' + String(res.note).slice(0, 40) + '）' : ''));
+        } else {
+          const extra = res.chars != null ? '（' + res.chars + ' 字）' : '';
+          toast(label + '完成' + extra);
+        }
+      } else {
+        toast(label + '没写成：' + String(res.error || res._status || ''));
+      }
+      await load();
+    };
+  });
+  renderSelfDetail(data);
+}
+// 候选区（v0.3.3）：观察器收集的 hypothesized 候选，接受后写成正式记忆卡。
+// v0.3.6（P61/D120）：加"未处理/已忽略"筛选；已忽略候选可恢复（忽略是状态，不是删除）。
+function renderCandidates() {
+  const box = document.getElementById('items');
+  const detail = document.getElementById('detail');
+  const mode = state.candidateFilter === 'rejected' ? 'rejected' : 'hypothesized';
+  const counts = state.candCounts || {};
+  const pendingN = counts.hypothesized != null ? counts.hypothesized : (state.candidates || []).length;
+  const rejectedN = counts.rejected != null ? counts.rejected : (state.rejectedCandidates || []).length;
+  const triage = state.triage || null;
+  const triageCounts = (triage && triage.counts) || {};
+  const autoCount = (triage && triage.auto && triage.auto.count) || 0;
+  const groupDefs = [
+    ['needs_review', '需要我看', triageCounts.needs_review || 0],
+    ['low_priority', '低优先', triageCounts.low_priority || 0],
+  ];
+  if (autoCount > 0) groupDefs.push(['auto', '可自动转正', autoCount]);
+  const items = visibleCandidates();
+  const groupBar = mode === 'hypothesized' && triage
+    ? '<div class="row" style="margin-bottom:8px;flex-wrap:wrap">' +
+        groupDefs.map(([key, label, n]) =>
+          '<button class="' + (candidateGroup === key ? 'primary' : '') + '" data-candgroup="' + key + '">' + label + '（' + n + '）</button>',
+        ).join('') +
+        '<button class="' + (candidateGroup === 'all' ? 'primary' : '') + '" data-candgroup="all">全部（' + (triage.total || pendingN) + '）</button>' +
+      '</div>'
+    : '';
+  // v0.6.x（UI 样本页）：工具条压成两行——分组一行、筛选+操作一行；
+  // 三行说明收进「说明?」折叠，默认不占版面；行内 4 按钮移除，操作统一在右侧详情。
+  const showHelp = mode === 'hypothesized' && triage;
+  const helpHtml = showHelp
+    ? '<div class="hint cand-help" id="candHelp">' +
+        '默认先看「需要我看」；「低优先」收单会话、无原话、语气不确定的候选，不会删除，随时可切回「全部」。<br>' +
+        '自动转正不会在打开开关时追溯现有候选：下一轮观察写入新候选后才生效；今日已自动接受 ' +
+        ((triage.auto && triage.auto.dailyUsed) || 0) + '/' + ((triage.auto && triage.auto.dailyMax) || 10) + ' 条。<br>' +
+        '无原话的任务碎片会在写入时软忽略，进「已忽略」后可恢复。</div>'
+    : '';
+  const toolbar = groupBar + '<div class="row" style="margin-bottom:8px;flex-wrap:wrap">' +
+    '<button class="' + (mode === 'hypothesized' ? 'primary' : '') + '" data-candfilter="hypothesized">未处理（' + pendingN + '）</button>' +
+    '<button class="' + (mode === 'rejected' ? 'primary' : '') + '" data-candfilter="rejected">已忽略（' + rejectedN + '）</button>' +
+    (mode === 'hypothesized' ? '<button class="primary" id="candMerge" disabled>合并后接受（0）</button>' : '') +
+    (showHelp
+      ? '<button id="candAutoPreview">自动转正预演…</button>' +
+        (triageCounts.low_priority > 0 ? '<button id="candAutoIgnore">清理明显低价值…</button>' : '') +
+        '<button id="candHelpBtn" title="分组与自动转正说明">说明?</button>'
+      : '') +
+    '</div>' + helpHtml;
+  if (!items.length) {
+    box.className = '';
+    box.innerHTML = toolbar + '<div class="hint" style="padding:12px">' +
+      (mode === 'rejected'
+        ? '没有已忽略的候选'
+        : triage && candidateGroup !== 'all'
+          ? '这一组没有候选。点「全部」查看其他分组。'
+          : '没有待确认的候选记忆') + '</div>';
+    detail.innerHTML = '';
+    // v0.4.8.11（P151）：自查建议渲染失败不能连累候选按钮的绑定（曾导致"点了没反应"）。
+    try { renderReviews(detail); } catch (err) { console.error('renderReviews', err); }
+    bindCandidateToolbar(box);
+    updateSelectionButtons();
+    return;
+  }
+  box.className = '';
+  box.innerHTML = toolbar + items.map((c) => {
+    const tr = triage && Array.isArray(triage.records) ? triage.records.find((record) => record.id === c.id) : null;
+    const triageBadge = tr
+      ? (tr.autoEligible
+          ? ' · <span class="tag">可自动转正</span>'
+          : tr.group !== 'needs_review'
+            ? ' · <span class="tag">低优先</span>'
+            : '')
+      : '';
+    return '<div class="item cand' + (candSelected.has(c.id) ? ' selected' : '') + '" data-cand="' + esc(c.id) + '">' +
+      (mode === 'hypothesized'
+        ? '<input class="pick" type="checkbox" data-candpick="' + esc(c.id) + '"' + (candSelected.has(c.id) ? ' checked' : '') + '>'
+        : '') +
+      '<div class="body">' + esc(c.claim) + '</div>' +
+      '<div class="meta">候选 · ' + esc(c.type || 'fact') +
+        ' · ' + (c.scope === 'session' ? '短期（session）' : '长期') +
+        ' · ' + esc(c.status === 'rejected' ? (c.reason === 'refuted' ? '已标错' : '已忽略') : (c.confidence || 'hypothesized')) +
+        (c.tone && c.tone !== 'statement' ? ' · 语气:' + esc(c.tone) : '') +
+        (c.claim_kind === 'style' ? ' · 表达风格' : '') +
+        (c.related_to ? ' · 关联已有记忆' : '') +
+        triageBadge +
+        ' · ' + esc((c.source && c.source.observed_at) || '') + '</div>' +
+      (c.durability_evidence ? '<div class="why">持久性：' + esc(c.durability_evidence) + '</div>' : '') +
+      (c.related_to ? '<div class="why">可能相关：与已有记忆 <code>' + esc(c.related_to) + '</code> 相似，接受时建议先确认是补充/更新还是新事实。</div>' : '') +
+      (c.rationale ? '<div class="why">依据：' + esc(c.rationale) + '</div>' : '') +
+      (c.emotion && c.emotion.presence && c.emotion.presence !== 'unknown'
+        ? '<div class="why">情绪：' + esc(c.emotion.label || c.emotion.valence) + '（强度 ' + esc(c.emotion.intensity) + '/5）</div>'
+        : '') +
+      '</div>';
+  }).join('');
+    detail.innerHTML = '<div class="empty">' + (mode === 'rejected'
+    ? '已忽略 / 已标错的候选：点开左侧候选，在右侧「恢复」放回待确认区（不会自动转正）。'
+    : '点开左侧候选查看标签与依据，在右侧接受 / 编辑 / 忽略 / 标错') + '</div>';
+  // v0.4.8.11（P151）：同左——渲染建议失败也要保证下面的按钮绑定照常执行。
+  try { renderReviews(detail); } catch (err) { console.error('renderReviews', err); }
+  box.querySelectorAll('.item.cand').forEach((el) => {
+    el.onclick = () => {
+      const cand = items.find((x) => x.id === el.getAttribute('data-cand'));
+      if (cand) renderCandidateDetail(cand, detail);
+    };
+  });
+  // v0.6.x（UI 样本页）：行内 接受/编辑/忽略/标错/恢复 按钮及其绑定已移除——
+  // 操作统一在右侧详情（data-caccept/data-cedit/data-creject/data-crefute/data-crestore），
+  // 列表只负责筛选、勾选与打开详情，避免同一套动作两处绑定。
+  box.querySelectorAll('input[data-candpick]').forEach((el) => {
+    el.onclick = (event) => {
+      event.stopPropagation();
+      const id = el.getAttribute('data-candpick');
+      if (el.checked) candSelected.add(id); else candSelected.delete(id);
+      renderCandidates();
+    };
+  });
+  const mergeBtn = document.getElementById('candMerge');
+  if (mergeBtn) mergeBtn.onclick = (e) => { e.stopPropagation(); mergeCandidateSelected(); };
+  bindCandidateToolbar(box);
+  updateSelectionButtons();
+}
+function bindCandidateToolbar(box) {
+  box.querySelectorAll('button[data-candfilter]').forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      state.candidateFilter = b.getAttribute('data-candfilter') === 'rejected' ? 'rejected' : 'hypothesized';
+      if (state.candidateFilter === 'hypothesized' && state.triage) candidateGroup = 'needs_review';
+      renderCandidates();
+    };
+  });
+  box.querySelectorAll('button[data-candgroup]').forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      candidateGroup = b.getAttribute('data-candgroup') || 'needs_review';
+      renderCandidates();
+    };
+  });
+  const autoBtn = box.querySelector('#candAutoPreview');
+  if (autoBtn) autoBtn.onclick = (e) => { e.stopPropagation(); openAutoAcceptPreview(); };
+  const ignoreBtn = box.querySelector('#candAutoIgnore');
+  if (ignoreBtn) ignoreBtn.onclick = (e) => { e.stopPropagation(); openAutoIgnorePreview(); };
+  const helpBtn = box.querySelector('#candHelpBtn');
+  if (helpBtn) helpBtn.onclick = (e) => {
+    e.stopPropagation();
+    const help = box.querySelector('#candHelp');
+    if (help) help.classList.toggle('show');
+  };
+}
+
+async function openAutoAcceptPreview() {
+  let res;
+  try {
+    res = await api('/candidates/auto-accept', { method: 'POST', body: { dryRun: true } });
+  } catch (err) {
+    toast('预演失败：' + String((err && err.message) || err));
+    return;
+  }
+  if (!res || !res.ok) {
+    toast('预演失败：' + String((res && res.error) || '未知错误'));
+    return;
+  }
+  const list = Array.isArray(res.eligible) ? res.eligible : [];
+  if (!list.length) {
+    toast('当前没有符合保守规则的候选');
+    return;
+  }
+  const sample = list.slice(0, 5).map((item) => '· ' + String(item.claim || '').slice(0, 60)).join('\n');
+  const more = list.length > 5 ? '\n…还有 ' + (list.length - 5) + ' 条' : '';
+  const summary = '条件：长期 + 逐字原话 + 事实/偏好/约定 + 非敏感 + 无关联冲突。\n\n' +
+    '预演命中 ' + list.length + ' 条：\n' + sample + more;
+  if (!res.enabled) {
+    const ok = await askConfirm('自动转正未开启（只读预演）', summary + '\n\n当前开关关闭，不会改动任何候选。要现在打开自动转正吗？打开后会在观察写入新候选时按规则自动处理，每天最多 ' + (res.dailyMax || 10) + ' 条。');
+    if (!ok) return;
+    const saved = await api('/settings', { method: 'POST', body: { candidateAutoAcceptEnabled: true } });
+    if (saved && saved.ok) {
+      toast('已开启自动转正；下次观察写入后生效');
+      await load();
+      renderCandidates();
+    } else {
+      toast('开启失败：' + String((saved && saved.error) || '未知错误'));
+    }
+    return;
+  }
+  const remaining = Number(res.remaining) || 0;
+  if (remaining <= 0) {
+    toast('今天的自动转正额度已用完（' + res.dailyUsed + '/' + res.dailyMax + '）');
+    return;
+  }
+  const runCount = Math.min(list.length, remaining);
+  const ok = await askConfirm('执行自动转正？', summary + '\n\n今天已用 ' + res.dailyUsed + '/' + res.dailyMax + '，本次最多处理 ' + runCount + ' 条。\n只改候选状态并留下审计/可恢复记录，不删除任何东西。');
+  if (!ok) return;
+  let run;
+  try {
+    run = await api('/candidates/auto-accept', { method: 'POST', body: { dryRun: false } });
+  } catch (err) {
+    toast('执行失败：' + String((err && err.message) || err));
+    return;
+  }
+  if (run && run.ok) {
+    toast('自动转正完成：接受 ' + (run.accepted || 0) + ' / ' + (run.attempted || 0) + ' 条');
+    await load();
+    renderCandidates();
+  } else {
+    toast('执行失败：' + String((run && run.error) || '未知错误'));
+  }
+}
+async function openAutoIgnorePreview() {
+  let res;
+  try {
+    res = await api('/candidates/auto-ignore', { method: 'POST', body: { dryRun: true } });
+  } catch (err) {
+    toast('预演失败：' + String((err && err.message) || err));
+    return;
+  }
+  if (!res || !res.ok) {
+    toast('预演失败：' + String((res && res.error) || '未知错误'));
+    return;
+  }
+  const list = Array.isArray(res.eligible) ? res.eligible : [];
+  if (!list.length) {
+    toast('当前没有符合“明显低价值”规则的候选');
+    return;
+  }
+  const sample = list.slice(0, 5).map((item) => '· ' + String(item.claim || '').slice(0, 60)).join('\n');
+  const more = list.length > 5 ? '\n…还有 ' + (list.length - 5) + ' 条' : '';
+  const summary = '规则：无逐字原话 + 无关联 + 短碎片 + 带任务/界面词 + 非敏感。\n\n' +
+    '预演命中 ' + list.length + ' 条：\n' + sample + more;
+  const ok = await askConfirm('软忽略这些候选？', summary + '\n\n只把状态改成“已忽略”，保留文件、来源和规则记录；以后可在「已忽略」里恢复。');
+  if (!ok) return;
+  let run;
+  try {
+    run = await api('/candidates/auto-ignore', { method: 'POST', body: { dryRun: false } });
+  } catch (err) {
+    toast('执行失败：' + String((err && err.message) || err));
+    return;
+  }
+  if (run && run.ok) {
+    toast('已软忽略 ' + (run.ignored || 0) + ' / ' + (run.count || 0) + ' 条；可在「已忽略」恢复');
+    await load();
+    renderCandidates();
+  } else {
+    toast('执行失败：' + String((run && run.error) || '未知错误'));
+  }
+}
+// 候选详情（2026-11-10 P53）：点开候选查看 scope/持久性依据/来源，之前候选不可点开、看不到标签。
+function renderCandidateDetail(c, detail) {
+  const src = c.source || {};
+  const tags = (c.topic_keys || []).map((k) => '<span class="tag">' + esc(k) + '</span>').join('') || '<span class="hint">（未记录）</span>';
+  detail.innerHTML =
+    '<h2>候选 · ' + esc(c.type || 'fact') + '</h2>' +
+    '<div class="row">' +
+      '<span class="tag">' + (c.scope === 'session' ? '短期（session）' : '长期（durable）') + '</span>' +
+      '<span class="tag">confidence: ' + esc(c.confidence || 'hypothesized') + '</span>' +
+      (c.status === 'rejected' ? '<span class="tag">' + (c.reason === 'refuted' ? '已标错' : '已忽略') + '</span>' : '') +
+      (c.claim_kind ? '<span class="tag">' + esc(c.claim_kind) + '</span>' : '') +
+      (c.tone ? '<span class="tag">语气：' + esc(c.tone) + '</span>' : '') +
+    '</div>' +
+    '<div class="kv">' +
+      '<div class="k">命题</div><div>' + esc(c.claim || '') + '</div>' +
+      '<div class="k">话题</div><div>' + tags + '</div>' +
+      '<div class="k">持久性</div><div class="hint">' +
+        (c.scope === 'session' ? '一次性/当下场景，默认不转正（跨会话多次出现才升级）' : '判断为长期习惯，可转正') +
+        (c.durability_evidence ? '<br>依据：' + esc(c.durability_evidence) : '') + '</div>' +
+      (c.rationale ? '<div class="k">观察依据</div><div class="hint">' + esc(c.rationale) + '</div>' : '') +
+      (c.quote
+        ? '<div class="k">原文依据</div><div class="hint">「' + esc(c.quote) + '」 <span class="tag">' + (c.quote_source === 'model' ? '逐字' : c.quote_source === 'rationale' ? '转述' : '缺失') + '</span></div>'
+        : '<div class="k">原文依据</div><div class="hint">（历史候选，未保存逐字原文；接受时会降为 inferred）</div>') +
+      (c.related_to ? '<div class="k">关联</div><div class="hint">与已有记忆 <code>' + esc(c.related_to) + '</code> 相似，可能是补充/更新；接受前建议先确认。</div>' : '') +
+      (c.emotion && c.emotion.presence && c.emotion.presence !== 'unknown'
+        ? '<div class="k">情绪</div><div class="hint">' + esc(c.emotion.label || c.emotion.valence) +
+            '（强度 ' + esc(c.emotion.intensity) + '/5）' + (c.emotion.evidence ? ' · 依据：' + esc(c.emotion.evidence) : '') + '</div>'
+        : '') +
+      '<div class="k">来源</div><div class="hint">会话 ' + esc(src.session_id || '未知') + ' · 观察于 ' + esc(src.observed_at || '未知') + '</div>' +
+      '<div class="k">id</div><div class="hint">' + esc(c.id) + '</div>' +
+    '</div>' +
+    '<div class="row">' +
+      (c.status === 'rejected'
+        ? '<button class="primary" data-crestore>恢复为待确认</button>'
+        : '<button class="primary" data-caccept>接受</button>' +
+          '<button data-cedit>编辑后接受</button>' +
+          '<button data-creject>忽略</button>' +
+          '<button data-crefute>标错</button>') +
+    '</div>' +
+    // v0.6.x（UI 样本页）：自查建议默认折叠在详情下方，渲染进独立容器
+    // （#candReviewSlot），不再 append 到详情末尾——详情按钮绑定不受影响，
+    // 替代原 P156 的 insertAdjacentHTML 方案，效果等价且层级更清楚。
+    '<details class="fold"><summary>自查建议（' + ((state.reviews || []).length) + ' 份待处理）</summary><div id="candReviewSlot"></div></details>';
+  renderReviews(document.getElementById('candReviewSlot'));
+  if (c.status === 'rejected') {
+    detail.querySelector('button[data-crestore]').onclick = () => restoreCandidate(c.id);
+    return;
+  }
+  detail.querySelector('button[data-caccept]').onclick = () => acceptCandidate(c.id);
+  detail.querySelector('button[data-cedit]').onclick = async () => {
+    const form = await askForm('编辑后接受', [
+      { key: 'body', label: '命题（以"用户"为主语的一句话）', multiline: true, value: c.claim || '' },
+    ]);
+    if (!form) return;
+    await acceptCandidate(c.id, String(form.body || '').trim());
+  };
+  detail.querySelector('button[data-creject]').onclick = () => rejectCandidate(c.id);
+  detail.querySelector('button[data-crefute]').onclick = () => refuteCandidate(c.id);
+}
+// 模型自查（v0.3.3 第 3/6 项；v0.3.4 扩展）：右侧"自查记忆"按钮 + 建议区。
+// 建议分四类：卡合并 / 候选合并 / 可能冲突 / 可疑。应用走 /reviews/:id/apply（B 方案合并，可撤销）；
+// 忽略的建议可从"已忽略"恢复（/reviews/:id/restore）。
+function renderReviews(detail, opts) {
+  const append = Boolean(opts && opts.append);
+  const revs = state.reviews || [];
+  const dismissed = state.dismissedReviews || [];
+  const section = (rev) => {
+    const merges = (rev.merges || []).map((m) =>
+      '<div class="quote"><div>' + esc(m.proposed_proposition) + '</div>' +
+      '<div class="hint">合并 ' + (m.ids || []).map(esc).join('、') + ' · 覆盖:' + esc(m.coverage || 'high') +
+        (m.reason ? ' · ' + esc(m.reason) : '') + '</div></div>').join('');
+    const candMerges = (rev.candidate_merges || []).map((m) =>
+      '<div class="quote"><div>' + esc(m.proposed_claim) + '</div>' +
+      '<div class="hint">候选合并 ' + (m.ids || []).map(esc).join('、') + ' · 覆盖:' + esc(m.coverage || 'high') +
+        (m.reason ? ' · ' + esc(m.reason) : '') + '（应用后生成 AI 归纳卡）</div></div>').join('');
+    const conflicts = (rev.conflicts || []).map((c) =>
+      '<div class="hint">⚠ 可能冲突：' + (c.ids || []).map(esc).join('、') + ' — ' + esc(c.reason) + '</div>').join('');
+    const suspects = (rev.suspects || []).map((s) =>
+      '<div class="hint">可疑：' + esc(s.id) + ' — ' + esc(s.reason) + '</div>').join('');
+    const body = merges + candMerges + conflicts + suspects;
+    if (!body) return '';
+    return '<div class="quote"><div class="hint">自查建议 · ' + esc(rev.created_at || '') + '</div>' + body +
+      '<div class="row"><button class="primary" data-apply="' + esc(rev.id) + '">应用这份建议的合并</button>' +
+      '<button data-dismiss="' + esc(rev.id) + '">忽略</button></div></div>';
+  };
+  const blocks = revs.map(section).join('');
+  const dismissedBlock = dismissed.length
+    ? '<div class="hint">已忽略的建议（' + dismissed.length + ' 份）：</div>' +
+      dismissed.map((rev) => '<div class="row"><span class="hint">' + esc(rev.created_at || '') + '</span>' +
+        '<button data-restore="' + esc(rev.id) + '">恢复查看</button></div>').join('')
+    : '';
+  const emptyHint = '<div class="empty">还没有待确认的整理建议。点顶部「自查记忆」检查重复、冲突和可疑条目。</div>';
+  const html = (blocks || (append ? '' : emptyHint)) + dismissedBlock;
+  // v0.5.0（P156/CR-8）：append 分支用 insertAdjacentHTML，不重写 innerHTML，保住已绑定的按钮。
+  if (append) {
+    if (html) detail.insertAdjacentHTML('beforeend', html);
+  } else {
+    detail.innerHTML = (blocks || emptyHint) + dismissedBlock;
+  }
+  detail.querySelectorAll('button[data-apply]').forEach((b) => {
+    b.onclick = async () => {
+      const res = await api('/reviews/' + b.getAttribute('data-apply') + '/apply', { method: 'POST' });
+      const n = (res.applied || []).length;
+      toast(res.ok ? ('已应用 ' + n + ' 条合并') : '失败：' + (res.error || '未知错误'));
+      await load();
+    };
+  });
+  detail.querySelectorAll('button[data-dismiss]').forEach((b) => {
+    b.onclick = async () => {
+      await api('/reviews/' + b.getAttribute('data-dismiss') + '/dismiss', { method: 'POST' });
+      toast('已忽略这份建议（可恢复）');
+      await load();
+    };
+  });
+  detail.querySelectorAll('button[data-restore]').forEach((b) => {
+    b.onclick = async () => {
+      await api('/reviews/' + b.getAttribute('data-restore') + '/restore', { method: 'POST' });
+      toast('已恢复建议');
+      await load();
+    };
+  });
+}
+async function acceptCandidate(id, editedBody) {
+  const res = await api('/candidates/' + id + '/accept', { method: 'POST', body: editedBody ? { body: editedBody } : {} });
+  if (res.ok) toast('已转正为记忆（可在「记忆」里查看）');
+  else if (res._status === 409 || res.code === 'candidate-decided') toast('这条候选刚被处理过了（可能已被自查记忆采纳），列表已刷新');
+  else toast('接受失败：' + (res.error || '未知错误'));
+  // v0.5.0（P154/CR-9）：接受后留在「待确认」，不跳转到「记忆」；卡片在记忆 tab 可查。
+  await load();
+}
+async function rejectCandidate(id) {
+  const res = await api('/candidates/' + id + '/reject', { method: 'POST', body: {} });
+  if (res.ok) {
+    // v0.4.8.11（P151）：先立刻从列表移除，再刷新数据；避免看列表"没变化"。
+    const el = document.querySelector('#items .item.cand[data-cand="' + id + '"]');
+    if (el) el.remove();
+    const counts = state.candCounts || {};
+    if (counts.hypothesized != null) counts.hypothesized = Math.max(0, counts.hypothesized - 1);
+    if (counts.rejected != null) counts.rejected += 1;
+    renderCandidates();
+    toast('已忽略（可在"已忽略"里恢复）');
+  } else if (res._status === 409 || res.code === 'candidate-decided') {
+    toast('这条候选刚被自查记忆处理过了（已采纳/合并），正在刷新列表');
+  } else {
+    toast('忽略失败：' + (res.error || '未知错误'));
+  }
+  await load();
+}
+// 候选标错（v0.5.0 P158）：“标错”与“忽略”不同——标错表示这条说法本身是错的，
+// 不应进记忆且留负面证据；状态同样落 rejected，用 reason='refuted' 区分，可恢复。
+async function refuteCandidate(id) {
+  const res = await api('/candidates/' + id + '/refute', { method: 'POST', body: {} });
+  if (res.ok) {
+    const el = document.querySelector('#items .item.cand[data-cand="' + id + '"]');
+    if (el) el.remove();
+    const counts = state.candCounts || {};
+    if (counts.hypothesized != null) counts.hypothesized = Math.max(0, counts.hypothesized - 1);
+    if (counts.rejected != null) counts.rejected += 1;
+    renderCandidates();
+    toast('已标错（这条不会进记忆；可在"已忽略"里恢复）');
+  } else if (res._status === 409 || res.code === 'candidate-decided') {
+    toast('这条候选刚被处理过了，正在刷新列表');
+  } else {
+    toast('标错失败：' + (res.error || '未知错误'));
+  }
+  await load();
+}
+// 恢复已忽略候选（v0.3.6 P61）：只是状态回退，不会自动转正。
+async function restoreCandidate(id) {
+  const res = await api('/candidates/' + id + '/restore', { method: 'POST', body: {} });
+  if (res.ok) toast('已恢复为待确认候选');
+  else if (res._status === 409) toast('这条候选状态已经变了，正在刷新列表');
+  else toast('恢复失败：' + (res.error || '未知错误'));
+  await load();
+}
+async function openDetail(id) {
+  currentId = id;
+  const data = await api('/cards/' + id);
+  renderDetail(data);
+  Array.from(document.querySelectorAll('.item')).forEach((el) => {
+    el.className = 'item' + (el.getAttribute('data-id') === id ? ' active' : '');
+  });
+}
+// 出处引文展示清洗（P4）：引文可能保留原文列表序号（"2.我今天下午…"），展示时去掉前缀序号；
+// 存储不动（quote 必须是原文连续子串，D69），只影响面板显示。
+function cleanQuote(text) {
+  return String(text || '').replace(/^\s*(?:\d{1,2}[.、)）](?!\d)|[-*•])\s*/u, '').trim();
+}
+// ---- v0.4.0 L2 画像 / 冲突案件 / 暂存线索（D135-D140）----
+const L2_KIND_LABELS = {
+  'profile-outward': '表画像（日常可自然提及）',
+  'profile-inward': '里画像（敏感与深层，按需谨慎参考）',
+  relation: '关系',
+  work: 'DSH项目',
+  state: '现状（最近窗口）',
+};
+const L2_KIND_ORDER = ['profile-outward', 'profile-inward', 'relation', 'work', 'state'];
+const L2_KIND_HINTS = {
+  'profile-outward': '日常可以自然提及的理解；每条带证据指针，会随对话更新，也可能被推翻。',
+  'profile-inward': '敏感与深层理解，只在需要时谨慎参考；不常驻注入，也不会把细节点破。',
+  relation: '你与 AI 之间的约定、称呼与相处方式。',
+  work: '只放你在 DSH 各工作区里推进的项目：项目名、当前阶段、最近进展、下一步；现实职业与人生安排不在这里。',
+  state: '最近窗口内的状态与情境（7 天内为主，窗口外归档不注入）。',
+};
+let l2SelectedKind = 'profile-outward';
+// v0.4.4：画像 tab 默认展示"概览页"（成段整体理解），再看明细。
+let l2Mode = 'overview';
+const CONFLICT_CHOICES = [
+  ['keep', '以某一方为准'],
+  ['keep-a', '以 A 为准'],
+  ['keep-b', '以 B 为准'],
+  ['keep-both', '都保留（不同时期）'],
+  ['different-period', '标记为不同时期'],
+  ['mark-error', '标为错误'],
+  ['reconcile', '整编为一条（你重新说）'],
+];
+function l2HasContent() {
+  const kinds = state.l2 || {};
+  return L2_KIND_ORDER.some((kind) => (kinds[kind] && (kinds[kind].entries || []).length) > 0);
+}
+async function generateL2(coldStart) {
+  let res;
+  try {
+    res = await Promise.race([
+      api('/l2/generate', { method: 'POST', body: { coldStart: !!coldStart } }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('整理超时（超过 120 秒），可稍后重试')), 120000)),
+    ]);
+  } catch (err) {
+    toast('整理失败：' + (err && err.message ? err.message : '未知错误'));
+    return;
+  }
+  const rec = (res && res.record) || {};
+  const actions = Array.isArray(rec.actions) ? rec.actions : [];
+  const l2Action = actions.find((a) => a.action === 'l2.updated');
+  const parseFailed = actions.find((a) => a.action === 'l2.parse_failed');
+  const mergeAction = actions.find((a) => a.action === 'merge.judged');
+  // v0.4.8（P122）：分片空时明确告诉用户"概览已更新、条目待补全"，避免像"什么都没发生"。
+  const partial = actions.find((a) => a.action === 'l2.partial');
+  state.l2Notice = '';
+  if (partial && partial.entries === false) state.l2Notice = '概览已更新，但条目分片这次没有取到；下次生成会补全，也可以再点一次「重新生成」。';
+  else if (partial && partial.overviews === false) state.l2Notice = '条目已更新，但概览分片这次没有取到；下次生成会补全。';
+  // v0.4.8（P121）：条目生命周期统计（过期退场 / 近重复压缩 / 超上限裁剪）。
+  const lifecycle = actions.filter((a) => a.action === 'l2.lifecycle').reduce((sum, a) => ({
+    expired: sum.expired + (a.expired || 0),
+    deduped: sum.deduped + (a.deduped || 0),
+    trimmed: sum.trimmed + (a.trimmed || 0),
+  }), { expired: 0, deduped: 0, trimmed: 0 });
+  const lifecycleParts = [];
+  if (lifecycle.expired) lifecycleParts.push('过期退场 ' + lifecycle.expired + ' 条');
+  if (lifecycle.deduped) lifecycleParts.push('合并近重复 ' + lifecycle.deduped + ' 条');
+  if (lifecycle.trimmed) lifecycleParts.push('裁剪超限 ' + lifecycle.trimmed + ' 条');
+  if (res && res.ok) {
+    if (l2Action) {
+      const parts = [];
+      if (l2Action.entries) parts.push('更新 ' + l2Action.entries + ' 条画像');
+      if (l2Action.conflicts) parts.push('冲突 ' + l2Action.conflicts + ' 条');
+      if (mergeAction && mergeAction.merged) parts.push('合并 ' + mergeAction.merged + ' 对');
+      if (lifecycleParts.length) parts.push('生命周期：' + lifecycleParts.join('、'));
+      toast('整理完成' + (parts.length ? '：' + parts.join('，') : '（本次没有新条目）'));
+    } else if (parseFailed) {
+      toast('整理完成，但模型没有返回可用内容，未生成画像；请稍后重试或检查模型设置');
+    } else {
+      toast('整理完成（本次没有新条目）');
+    }
+  } else {
+    const reason = (res && res.error) || rec.abortReason || (rec.aborted ? '整理被中断' : '');
+    toast('整理失败：' + (reason || '未知错误'));
+  }
+  await load();
+}
+async function resetL2() {
+  if (!(await askConfirm('一键重置画像', '会清空五份 L2 画像（history 里仍可找回旧版本）。L1 记忆卡不受影响。继续？'))) return;
+  const res = await api('/l2/reset', { method: 'POST', body: {} });
+  toast(res.ok ? '画像已重置' : '重置失败：' + (res.error || '未知错误'));
+  await load();
+}
+async function unarchiveL2(kind, text) {
+  const res = await api('/l2/' + kind + '/unarchive', { method: 'POST', body: { text } });
+  toast(res.ok ? '已恢复这条画像' : '恢复失败：' + (res.error || '未知错误'));
+  await load();
+}
+async function openAgingSettings() {
+  const s = state.settings || {};
+  const form = await askForm('画像老化与自动重写', [
+    { key: 'aging', label: '打开两段式老化：先降置信，再归档（归档可恢复）', checkbox: true, value: s.l2AgingEnabled !== false },
+    { key: 'stale', label: '多少天没提及先降置信（默认 60）', value: s.l2StaleDays != null ? s.l2StaleDays : 60 },
+    { key: 'archive', label: '多少天没提及归档（默认 120，可恢复）', value: s.l2ArchiveDays != null ? s.l2ArchiveDays : 120 },
+    { key: 'boost', label: '90 天提及 ≥3 次的减速系数（默认 1.5）', value: s.l2MentionBoost != null ? s.l2MentionBoost : 1.5 },
+    { key: 'decay', label: '90 天一次没提的加速系数（默认 0.75）', value: s.l2MentionDecay != null ? s.l2MentionDecay : 0.75 },
+    { key: 'rewrite', label: '在谷时自动整理里重写画像（默认关；需先打开“谷时自动整理”）', checkbox: true, value: s.l2AutoRewriteEnabled === true },
+    { key: 'minDays', label: '两次自动重写至少隔几天（默认 7）', value: s.l2RewriteMinDays != null ? s.l2RewriteMinDays : 7 },
+    { key: 'minCards', label: '至少新增多少条 L1 才自动重写（默认 20）', value: s.l2RewriteMinNewCards != null ? s.l2RewriteMinNewCards : 20 },
+  ]);
+  if (!form) return;
+  const num = (value) => Number(String(value).trim());
+  await saveL2Setting({
+    l2AgingEnabled: Boolean(form.aging),
+    l2StaleDays: num(form.stale),
+    l2ArchiveDays: num(form.archive),
+    l2MentionBoost: num(form.boost),
+    l2MentionDecay: num(form.decay),
+    l2AutoRewriteEnabled: Boolean(form.rewrite),
+    l2RewriteMinDays: num(form.minDays),
+    l2RewriteMinNewCards: num(form.minCards),
+  }, '画像老化与重写设置已保存');
+}
+async function revertL2(kind) {
+  const vs = await api('/l2/versions/' + kind);
+  const versions = (vs && vs.versions) || [];
+  const target = versions[0];
+  if (target == null) { toast('没有可回退的历史版本'); return; }
+  if (!(await askConfirm('回退版本', '把「' + (L2_KIND_LABELS[kind] || kind) + '」回退到 v' + target + '？回退会基于该历史版本生成新的一版（版本号只增不减），内容回到该版本。'))) return;
+  const res = await api('/l2/' + kind + '/revert', { method: 'POST', body: { version: target } });
+  toast(res.ok ? '已回退到 v' + target : '回退失败：' + (res.error || '未知错误'));
+  await load();
+}
+function renderL2() {
+  // v0.4.3：画像 tab 改为"左侧列表概览 + 右侧详情"（与记忆 tab 一致）。
+  const box = document.getElementById('items');
+  const kinds = state.l2 || {};
+  const hasContent = l2HasContent();
+  const order = L2_KIND_ORDER;
+  if (!order.includes(l2SelectedKind)) l2SelectedKind = order[0];
+  const firstWithContent = order.find((kind) => ((kinds[kind] || {}).entries || []).length > 0);
+  if (firstWithContent && !((kinds[l2SelectedKind] || {}).entries || []).length) l2SelectedKind = firstWithContent;
+  const toolbar = '<div class="row" style="margin-bottom:8px">' +
+    '<button class="primary" id="l2Generate">' + (hasContent ? '重新生成' : '生成画像') + '</button>' +
+    '<button id="l2Reset">一键重置</button>' +
+    '<button id="l2Aging">老化与重写…</button>' +
+    '<button id="l2ModeBtn">' + (l2Mode === 'overview' ? '查看五份明细' : '返回概览') + '</button>' +
+    '</div>' +
+    '<div class="hint" style="margin-bottom:8px">L2 是 AI 对你的理解（不是逐字记录），会随对话更新；默认不注入，可在顶部打开「画像注入」。首次生成（冷启动）会把现有全部记忆卡（含已停用/归档）作为素材。</div>';
+  const list = order.map((kind) => {
+    const rec = kinds[kind] || { version: 0, updated_at: '', entries: [] };
+    const entries = rec.entries || [];
+    const preview = entries.length ? esc(String(entries[0].text || '').slice(0, 60)) : '（空）';
+    return '<div class="item' + (kind === l2SelectedKind ? ' selected' : '') + '" data-l2kind="' + esc(kind) + '">' +
+      '<div class="body">' + esc(L2_KIND_LABELS[kind] || kind) + '</div>' +
+      '<div class="meta">v' + (rec.version || 0) + (rec.updated_at ? ' · ' + esc(rec.updated_at) : '') + ' · ' + entries.length + ' 条</div>' +
+      '<div class="why">' + preview + '</div>' +
+      '</div>';
+  }).join('');
+  box.className = '';
+  box.innerHTML = toolbar + list;
+  Array.from(box.querySelectorAll('.item[data-l2kind]')).forEach((el) => {
+    el.onclick = () => {
+      l2SelectedKind = el.getAttribute('data-l2kind');
+      if (l2Mode === 'overview') l2Mode = 'detail';
+      renderL2();
+    };
+  });
+  const gen = document.getElementById('l2Generate');
+  if (gen) {
+    gen.onclick = () => {
+      if (!hasContent) {
+        askConfirm('首次生成画像（冷启动）', '会读取现有全部记忆卡（含已停用/归档）作为素材，生成五份画像；生成后默认不注入，可在顶部打开开关。这会消耗 2 次模型调用额度。继续？')
+          .then((go) => { if (go) generateL2(true); });
+      } else {
+        askConfirm('重新生成画像', '会读取最近对话里尚未落盘的线索（L3）与当前记忆；L3 只作证据输入、不长期保存。更新五份画像（保留版本历史）。这会消耗最多 4 次模型调用。继续？')
+          .then((go) => { if (go) generateL2(false); });
+      }
+    };
+  }
+  const reset = document.getElementById('l2Reset');
+  if (reset) reset.onclick = resetL2;
+  const aging = document.getElementById('l2Aging');
+  if (aging) aging.onclick = openAgingSettings;
+  const modeBtn = document.getElementById('l2ModeBtn');
+  if (modeBtn) {
+    modeBtn.onclick = () => {
+      l2Mode = l2Mode === 'overview' ? 'detail' : 'overview';
+      renderL2();
+    };
+  }
+  if (l2Mode === 'overview') renderL2Overview();
+  else renderL2Detail(l2SelectedKind);
+}
+// v0.4.4：概览页——先给每份画像一段"整体理解"，再留进入条目详情的入口。
+function renderL2Overview() {
+  const detail = document.getElementById('detail');
+  const kinds = state.l2 || {};
+  const sections = L2_KIND_ORDER
+    .map((kind) => {
+      const rec = kinds[kind] || { version: 0, updated_at: '', overview: '', entries: [] };
+      const entries = rec.entries || [];
+      if (!entries.length && !rec.overview) return '';
+      const label = L2_KIND_LABELS[kind] || kind;
+      const hint = L2_KIND_HINTS[kind] || '';
+      let text = String(rec.overview || '').trim();
+      if (!text) {
+        // 旧版画像还没生成 overview：先用前两条条目拼一段临时概览，并提示可重新生成。
+        text = entries.slice(0, 2).map((e) => e.text).join('；') + (entries.length > 2 ? '……' : '');
+      }
+      return '<div style="margin-bottom:18px">' +
+        '<div class="row" style="margin-bottom:2px"><h2 style="margin:0">' + esc(label) + '</h2>' +
+        '<span class="tag">v' + (rec.version || 0) + (rec.updated_at ? ' · ' + esc(String(rec.updated_at).slice(0, 16).replace('T', ' ')) : '') + '</span>' +
+        '<span class="hint">共 ' + entries.length + ' 条</span></div>' +
+        '<div class="hint" style="margin-bottom:4px">' + esc(hint) + '</div>' +
+        '<div style="line-height:1.75;margin:4px 0 6px">' + esc(text) + '</div>' +
+        '<div class="row"><button data-l2open="' + esc(kind) + '">查看 ' + entries.length + ' 条详情 →</button></div>' +
+        (rec.overview ? '' : '<div class="hint" style="margin-top:4px">（这份画像由旧版生成，还没有整体概览；点「重新生成」可补上。）</div>') +
+        '</div>';
+    })
+    .filter(Boolean)
+    .join('');
+  const head = '<h2>L2 画像概览</h2>' +
+    '<div class="hint" style="margin:4px 0 14px">这是 AI 对你、对这段关系、对自己与当前状态的「整体理解」——不是逐字记录，会随对话更新，也可能被推翻。点每段下方的入口可以看到具体条目与证据。版本号只增不减：回退旧版本也会生成新的一版。</div>' +
+    (state.l2Notice ? '<div class="banner" style="margin-bottom:12px">' + esc(state.l2Notice) + '</div>' : '');
+  detail.innerHTML = sections
+    ? head + sections
+    : head + '<div class="empty">（还没有生成画像。点左侧「生成画像」做一次冷启动。）</div>';
+  Array.from(detail.querySelectorAll('button[data-l2open]')).forEach((el) => {
+    el.onclick = () => {
+      l2SelectedKind = el.getAttribute('data-l2open');
+      l2Mode = 'detail';
+      renderL2();
+    };
+  });
+}
+function renderL2Detail(kind) {
+  const detail = document.getElementById('detail');
+  const kinds = state.l2 || {};
+  const rec = kinds[kind] || { version: 0, updated_at: '', entries: [] };
+  const entries = rec.entries || [];
+  const label = L2_KIND_LABELS[kind] || kind;
+  const hint = L2_KIND_HINTS[kind] || '';
+  const rows = entries.length
+    ? entries.map((e, index) => {
+        const ev = e.evidence || [];
+        const archived = e.lifecycle === 'archived';
+        return '<div class="quote"' + (archived ? ' style="opacity:.62"' : '') + '>' + esc(e.text) +
+          '<div class="hint">' +
+          (archived ? '<span class="tag">已归档</span> · ' : '') +
+          (e.confidence ? '置信：' + esc(e.confidence) : '') +
+          (e.lastMentionedAt ? ' · 最后提及 ' + esc(String(e.lastMentionedAt).slice(0, 10)) : '') +
+          (e.mentionCount90d != null ? ' · 90 天提及 ' + Number(e.mentionCount90d) + ' 次' : '') +
+          (ev.length
+            ? ' · 依据 ' + ev.length + ' 条（' + ev.slice(0, 4).map((x) => esc(String(x))).join('、') + (ev.length > 4 ? '…' : '') + '）'
+            : ' · 无依据指针') +
+          (e.updated_at ? ' · 更新于 ' + esc(e.updated_at) : '') +
+          (archived ? ' · <button data-l2unarchive="' + esc(kind) + '" data-l2text="' + esc(e.text) + '">恢复</button>' : '') +
+          '</div></div>';
+      }).join('')
+    : '<div class="empty">（还没有内容）</div>';
+  detail.innerHTML =
+    '<h2>' + esc(label) + '</h2>' +
+    '<div class="row"><span class="tag">v' + (rec.version || 0) + '</span>' +
+      (rec.updated_at ? '<span class="hint">' + esc(rec.updated_at) + '</span>' : '') +
+      '<span class="hint">共 ' + entries.length + ' 条</span></div>' +
+    '<div class="hint" style="margin:8px 0">' + esc(hint) + '</div>' +
+    (String(rec.overview || '').trim()
+      ? '<h2>整体理解</h2><div style="line-height:1.75;margin:4px 0 10px">' + esc(rec.overview) + '</div>'
+      : '<h2>整体理解</h2><div class="hint" style="margin:4px 0 10px">（这份画像还是旧版，没有整体理解；点「重新生成」可补上。）</div>') +
+    '<h2>条目</h2>' + rows +
+    (rec.version > 1 ? '<div class="row"><button data-l2revert="' + esc(kind) + '">回退到上一版本</button></div>' : '');
+  const back = detail.querySelector('button[data-l2revert]');
+  if (back) back.onclick = () => revertL2(kind);
+  Array.from(detail.querySelectorAll('button[data-l2unarchive]')).forEach((button) => {
+    button.onclick = () => unarchiveL2(button.getAttribute('data-l2unarchive'), button.getAttribute('data-l2text'));
+  });
+}
+function conflictStatusLabel(status) {
+  if (status === 'open') return '待处理';
+  if (status === 'decided') return '已裁决';
+  if (status === 'dismissed') return '已忽略';
+  return status || '';
+}
+function conflictChoiceLabel(choice) {
+  const found = CONFLICT_CHOICES.find(([value]) => value === choice);
+  return found ? found[1] : String(choice || '');
+}
+function conflictStatusTag(status) {
+  return '<span class="tag' + (status === 'open' ? ' warn' : '') + '">' + esc(conflictStatusLabel(status)) + '</span>';
+}
+function fmtUsage(n) {
+  const value = Number(n);
+  return Number.isFinite(value) ? value.toLocaleString('zh-CN') : '0';
+}
+function renderUsage() {
+  const box = document.getElementById('items');
+  const u = state.usage;
+  if (!u || !u.windows) {
+    box.className = 'empty';
+    box.textContent = '用量账本暂时不可用；插件还在跑时，刷新面板再看。';
+    return;
+  }
+  if (!u.totalRows) {
+    box.className = 'empty';
+    box.textContent = '还没有可统计的调用。跑一次日记、做梦、自查记忆或整理后，这里会出现记录（历史从 v0.5.8 建账开始，不回填旧日志）。';
+    return;
+  }
+  const card = (key, title) => {
+    const w = u.windows[key] || {};
+    const missing = Number(w.missingUsage) || 0;
+    const failed = Number(w.failed) || 0;
+    return '<div class="usage-card' + (missing > 0 ? ' warn' : '') + '">' +
+      '<div class="k">' + esc(title) + '</div>' +
+      '<div class="v">' + fmtUsage(w.tokens) + '</div>' +
+      '<div class="sub">' + fmtUsage(w.calls) + ' 次调用 · 输入 ' + fmtUsage(w.inputTokens) + ' / 输出 ' + fmtUsage(w.outputTokens) + '</div>' +
+      '<div class="sub">' + (missing ? '缺 usage ' + missing + ' 次 · ' : '') + (failed ? '失败 ' + failed + ' 次' : '') + '</div>' +
+    '</div>';
+  };
+  const bars = (rows, emptyText) => {
+    if (!rows || !rows.length) return '<div class="hint">' + esc(emptyText) + '</div>';
+    const max = Math.max(1, ...rows.map((r) => Number(r.tokens) || 0));
+    return rows.map((r) => {
+      const width = Math.max(r.tokens > 0 ? 2 : 0, Math.round((Number(r.tokens) || 0) / max * 100));
+      const label = r.label || r.kind || r.model || '其他';
+      return '<div class="bar-row">' +
+        '<div class="label" title="' + esc(label) + '">' + esc(label) + '</div>' +
+        '<div class="bar-track"><div class="bar-fill" style="width:' + width + '%"></div></div>' +
+        '<div class="num">' + fmtUsage(r.tokens) + ' · ' + fmtUsage(r.calls) + ' 次</div>' +
+      '</div>';
+    }).join('');
+  };
+  const recent = (u.recent || []).map((r) => {
+    const at = Date.parse(r.at);
+    const when = Number.isNaN(at) ? '—' : new Date(at).toLocaleString('zh-CN', { hour12: false });
+    const status = r.ok === false ? '<span class="tag warn">失败</span>' : (r.missingUsage ? '<span class="tag">缺 usage</span>' : '');
+    return '<div class="r">' +
+      '<div class="hint">' + esc(when) + '</div>' +
+      '<div>' + esc(r.label || r.kind || '其他') + '</div>' +
+      '<div class="hint" title="' + esc((r.provider || '') + ' ' + (r.model || '')) + '">' + esc(r.model || '—') + '</div>' +
+      '<div class="num">' + fmtUsage(r.tokens) + ' ' + status + '</div>' +
+    '</div>';
+  }).join('');
+  box.className = '';
+  box.innerHTML =
+    '<h2>插件后台调用用量</h2>' +
+    '<div class="hint">只统计插件自己发起的后台调用（日记/做梦/摘要/自查/整理/观察/合并预览），不统计对话本身。数字来自调用返回的 usage；没有 usage 的调用单列，不估算。</div>' +
+    '<div class="usage-cards">' + card('all', '历史以来') + card('day', '近 24 小时') + card('week', '近 7 天') + card('month', '近 30 天') + '</div>' +
+    '<h2>按任务</h2>' + bars(u.byKind, '还没有调用记录。') +
+    '<h2>按模型</h2>' + bars(u.byModel, '还没有调用记录。') +
+    '<h2>最近调用</h2>' +
+    (recent ? '<div class="usage-recent">' + recent + '</div>' : '<div class="hint">还没有最近记录。</div>') +
+    '<div class="hint" style="margin-top:10px">账本：memory/usage/ledger.jsonl；只存时间、任务、模型和 token 数字，不存提示词或正文。</div>';
+}
+// v0.5.15（D182）：设置 tab——搜索索引后端、状态、手动重建。
+async function renderSettingsPanel() {
+  const box = document.getElementById('items');
+  box.className = '';
+  box.innerHTML = '<h2>设置</h2><div class="hint">正在读取搜索索引状态…</div>';
+  let st;
+  try {
+    st = await api('/search-index');
+  } catch (err) {
+    st = { ok: false, error: String(err && err.message ? err.message : err) };
+  }
+  if (view !== 'settings') return;
+  if (!st || st.ok === false) {
+    box.innerHTML = '<h2>设置</h2><div class="hint">搜索索引不可用：' + esc((st && st.error) || '未知错误') + '</div>';
+    return;
+  }
+  const configured = st.configured === 'legacy' ? 'legacy' : 'sqlite';
+  const effective = st.effective === 'sqlite' ? 'sqlite' : 'legacy';
+  const builtAt = st.builtAt ? new Date(st.builtAt).toLocaleString('zh-CN', { hour12: false }) : '尚未构建';
+  const fallback = configured === 'sqlite' && effective !== 'sqlite';
+  box.innerHTML =
+    '<h2>设置</h2>' +
+    '<div class="hint">搜索索引只收录卡片（用户/自我/关系）。Markdown 仍是真相源，索引可随时整库重建；SQLite 只存标题、正文和话题键，不存提示词、密钥或 L0 原文。</div>' +
+    '<div class="card" style="margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px">' +
+      '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">' +
+        '<label>检索后端 <select id="indexBackend" style="margin-left:6px">' +
+          '<option value="sqlite"' + (configured === 'sqlite' ? ' selected' : '') + '>SQLite（默认）</option>' +
+          '<option value="legacy"' + (configured === 'legacy' ? ' selected' : '') + '>旧检索（legacy）</option>' +
+        '</select></label>' +
+        '<button id="indexRebuild" class="btn">重建索引</button>' +
+        (fallback ? '<button id="indexRetry" class="btn">重试 SQLite</button>' : '') +
+      '</div>' +
+      '<div class="hint" style="margin-top:10px">当前生效：<b>' + esc(effective) + '</b>' +
+        (fallback ? '（配置为 sqlite，但构建失败，已临时回退 legacy）' : '') + '</div>' +
+      '<div class="hint">索引文档：' + esc(String(st.docs || 0)) + ' 条 · 构建时间：' + esc(builtAt) + '</div>' +
+      '<div class="hint">文件：' + esc(st.file || '—') + '</div>' +
+      (st.error ? '<div class="hint" style="color:var(--warn)">最近错误：' + esc(st.error) + '</div>' : '') +
+    '</div>' +
+    '<div class="card" style="margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px">' +
+      '<div><strong>性格基底</strong><span class="hint"> 用户可改，AI 不能自改；只给日记/做梦/回顾当写作方向，不写进记忆卡。</span></div>' +
+      '<textarea id="selfPersonality" maxlength="500" rows="3" style="width:100%;margin-top:8px;box-sizing:border-box" placeholder="例如：说话直接，不讨好；遇到不确定先说不确定。">' + esc((state && state.settings && state.settings.selfPersonality) || '') + '</textarea>' +
+      '<div class="row" style="margin-top:8px"><button id="savePersonality" class="btn">保存性格基底</button><span class="hint">最多 500 字；留空则不加。</span></div>' +
+    '</div>' +
+    '<div class="hint" style="margin-top:12px">启动时全量重建；新建/修改/删除卡片后增量同步；切到旧检索不会删索引文件，切回 SQLite 会自动重建。</div>';
+
+  const setBackend = async (backend) => {
+    const r = await api('/search-index/backend', { method: 'POST', body: { backend } });
+    toast(r.ok ? '已切换到 ' + (r.effective === 'sqlite' ? 'SQLite' : '旧检索') : '切换失败：' + (r.error || '未知错误'));
+    if (view === 'settings') renderSettingsPanel();
+  };
+  const select = document.getElementById('indexBackend');
+  if (select) select.onchange = () => setBackend(select.value === 'legacy' ? 'legacy' : 'sqlite');
+  const savePersonality = document.getElementById('savePersonality');
+  if (savePersonality) savePersonality.onclick = async () => {
+    const el = document.getElementById('selfPersonality');
+    const res = await api('/settings', { method: 'POST', body: { selfPersonality: el ? el.value : '' } });
+    toast(res.ok ? '性格基底已保存' : '保存失败：' + (res.error || '未知错误'));
+    if (view === 'settings') await load();
+  };
+  const rebuild = document.getElementById('indexRebuild');
+  if (rebuild) rebuild.onclick = async () => {
+    rebuild.disabled = true;
+    rebuild.textContent = '重建中…';
+    const r = await api('/search-index/rebuild', { method: 'POST' });
+    toast(r.ok ? '索引已重建：' + (r.docs || 0) + ' 条' : '重建失败：' + (r.error || '未知错误'));
+    if (view === 'settings') renderSettingsPanel();
+  };
+  const retry = document.getElementById('indexRetry');
+  if (retry) retry.onclick = () => setBackend('sqlite');
+}
+function renderConflicts() {
+  const box = document.getElementById('items');
+  const detail = document.getElementById('detail');
+  const cases = state.conflicts || [];
+  if (!cases.length) {
+    box.className = 'empty';
+    box.textContent = '还没有冲突案件';
+    detail.innerHTML = '<div class="empty">冲突案件会把"看起来互相矛盾"的记忆打包，交给你裁决。</div>';
+    return;
+  }
+  box.className = '';
+  box.innerHTML = cases.map((c) => {
+    const active = c.id === conflictDetailId ? ' active' : '';
+    return '<div class="item' + active + '" data-case="' + esc(c.id) + '">' +
+      '<div class="body">' + esc(c.subject || c.id) + '</div>' +
+      '<div class="meta">' + conflictStatusTag(c.status) + ' ' + esc(c.source || '') + ' · ' + esc(String(c.created_at || '').slice(0, 19)) + '</div>' +
+      '</div>';
+  }).join('');
+  Array.from(box.querySelectorAll('.item[data-case]')).forEach((el) => {
+    el.onclick = () => selectConflict(el.getAttribute('data-case'));
+  });
+  if (conflictDetail) renderConflictDetail(conflictDetail);
+  else detail.innerHTML = '<div class="empty">从左侧选择一个案件，查看冲突各方的原文、出处与时间。</div>';
+}
+async function selectConflict(id) {
+  conflictDetailId = id;
+  const res = await api('/conflicts/' + encodeURIComponent(id));
+  conflictDetail = (res && res.case) || null;
+  renderConflicts();
+  if (!conflictDetail) toast('案件详情加载失败：' + ((res && res.error) || '未知错误'));
+}
+function renderConflictDetail(c) {
+  const detail = document.getElementById('detail');
+  const cards = c.cards || [];
+  const sides = cards.map((card, index) => {
+    const d = card.detail || {};
+    const sources = (d.sources || []).map((source) => {
+      const when = source.occurred_at || '时间不详';
+      const sid = source.session_id ? String(source.session_id).replace(/^session-/, '').slice(0, 8) : '未知会话';
+      const seq = source.event_seq != null ? (' #' + source.event_seq) : '';
+      return '<div class="quote">' + esc(source.quote || '（无引文）') + '</div>' +
+        '<div class="hint">说于 ' + esc(when) + ' · 会话 ' + esc(sid) + seq + '</div>';
+    }).join('');
+    const meta = [
+      d.type || card.type || '',
+      d.status || card.status || '',
+      '置信 ' + (d.confidence || '?'),
+      d.importance_user != null ? '重要 ★' + d.importance_user : '重要未评',
+      '更新于 ' + esc(String(d.updated_at || '').slice(0, 19)),
+    ].join(' · ');
+    const actions = d.missing ? '<div class="hint">原卡片已不存在（可能被删除或合并）。</div>' :
+      '<div class="row"><button data-open-card="' + esc(card.id) + '">查看记忆卡</button>' +
+      '<button data-disable-card="' + esc(card.id) + '">停用此卡</button></div>';
+    return '<div class="case-side">' +
+      '<h2>冲突方 ' + esc(card.label || String.fromCharCode(65 + index)) + '</h2>' +
+      '<div class="quote">' + esc(card.body || '') + '</div>' +
+      '<div class="hint">' + esc(meta) + '</div>' + actions +
+      '<div class="hint" style="margin-top:6px">出处：</div>' + (sources || '<div class="hint">（无出处）</div>') +
+      '</div>';
+  }).join('');
+  const head = '<h2 style="margin-top:0">' + esc(c.subject || c.id) + '</h2>' +
+    '<div class="hint">' + conflictStatusTag(c.status) + ' 来源 ' + esc(c.source || '') + ' · 创建于 ' + esc(String(c.created_at || '').slice(0, 19)) + '</div>' +
+    (c.reason ? '<div class="why" style="margin-top:6px">原因：' + esc(c.reason) + '</div>' : '');
+  let decision = '';
+  if (c.decision) {
+    const applied = (c.decision.applied || []).map((item) => '<li>' + esc(item.id) + '：' + esc(item.field) + ' ' + esc(item.from) + ' → ' + esc(item.to) + '</li>').join('');
+    decision = '<div class="case-side"><h2>裁决</h2>' +
+      '<div class="hint">' + esc(conflictChoiceLabel(c.decision.choice)) + (c.decision.side ? '（' + esc(String(c.decision.side).toUpperCase()) + '）' : '') + ' · ' + esc(c.decision.by || '') + ' · ' + esc(String(c.decision.at || '').slice(0, 19)) + '</div>' +
+      (c.decision.note ? '<div class="why">备注：' + esc(c.decision.note) + '</div>' : '') +
+      (c.decision.text ? '<div class="why">整编正文：' + esc(c.decision.text) + '</div>' : '') +
+      (applied ? '<div class="hint">已更新卡片：</div><ul>' + applied + '</ul>' : '<div class="hint">本次裁决没有改动卡片（只记录决定）。</div>') +
+      '<div class="row"><button data-reopen="1">撤销裁决</button></div></div>';
+  }
+  let actions = '';
+  if (c.status === 'open') {
+    const sideButtons = cards.map((card, index) => {
+      const label = card.label || String.fromCharCode(65 + index);
+      return '<button class="primary" data-choice="keep" data-side="' + esc(String(label).toLowerCase()) + '">以 ' + esc(label) + ' 为准</button>';
+    }).join('');
+    const errorButtons = cards.map((card, index) => {
+      const label = card.label || String.fromCharCode(65 + index);
+      return '<button data-error-side="' + esc(String(label).toLowerCase()) + '">标为错误：' + esc(label) + '</button>';
+    }).join('');
+    actions = '<div class="case-side"><h2>裁决</h2>' +
+      '<div class="hint">以某一方为准会把其余各方归档（可撤销）；标为错误会停用所选那张；都保留 / 不同时期只记录决定、不改卡片；整编会用你重新写的内容新建一张卡，原各方归档（可撤销）。</div>' +
+      '<div class="row">' + sideButtons + '</div>' +
+      '<div class="row">' + errorButtons + '</div>' +
+      '<div class="row">' +
+      '<button data-choice="keep-both">都保留</button>' +
+      '<button data-choice="different-period">标记为不同时期</button>' +
+      '<button data-dismiss-case="1">忽略此案</button></div>' +
+      '<label class="hint" for="conflictNote">备注（可选，记入审计）</label>' +
+      '<textarea id="conflictNote" rows="2" placeholder="例如：A 是旧情况，B 是最近的变化"></textarea>' +
+      '<label class="hint" for="conflictReconcile" style="margin-top:8px">整编：用一句完整的话重新说明这件事（以此为准）</label>' +
+      '<textarea id="conflictReconcile" rows="2" placeholder="例如：用户平时喝绿茶，最近偶尔想换口味，两者都算真实情况"></textarea>' +
+      '<div class="row"><button class="primary" data-choice="reconcile">以此为准（整编）</button></div>' +
+      '</div>';
+  } else if (c.status === 'dismissed') {
+    actions = '<div class="hint">这个案件已被忽略（只归档案件，不改卡片）。</div>';
+  }
+  detail.innerHTML = head + sides + decision + actions;
+  Array.from(detail.querySelectorAll('button[data-choice]')).forEach((button) => {
+    button.onclick = () => decideConflict(button.getAttribute('data-choice'), button.getAttribute('data-side') || null);
+  });
+  Array.from(detail.querySelectorAll('button[data-error-side]')).forEach((button) => {
+    button.onclick = () => decideConflict('mark-error', button.getAttribute('data-error-side'));
+  });
+  const dismissButton = detail.querySelector('button[data-dismiss-case]');
+  if (dismissButton) dismissButton.onclick = () => dismissConflictCase();
+  const reopenButton = detail.querySelector('button[data-reopen]');
+  if (reopenButton) reopenButton.onclick = () => reopenConflictCase();
+  Array.from(detail.querySelectorAll('button[data-open-card]')).forEach((button) => {
+    button.onclick = () => openCardFromConflict(button.getAttribute('data-open-card'));
+  });
+  Array.from(detail.querySelectorAll('button[data-disable-card]')).forEach((button) => {
+    button.onclick = () => disableConflictCard(button.getAttribute('data-disable-card'));
+  });
+}
+async function decideConflict(choice, side) {
+  if (!conflictDetailId) return;
+  const noteEl = document.getElementById('conflictNote');
+  const textEl = document.getElementById('conflictReconcile');
+  const text = textEl ? textEl.value : '';
+  if (choice === 'reconcile' && !text.trim()) { toast('先在「整编」框里写一条新的说法'); return; }
+  const res = await api('/conflicts/' + encodeURIComponent(conflictDetailId) + '/decide', {
+    method: 'POST',
+    body: { choice, side: side || null, note: noteEl ? noteEl.value : '', text, by: 'user' },
+  });
+  if (res.ok) {
+    const extra = choice === 'reconcile' ? '，已整编为新记忆' : '';
+    toast('已裁决' + extra + (res.applied && res.applied.length ? '，已更新 ' + res.applied.length + ' 张卡片' : '（未改卡片）'));
+  } else toast('裁决失败：' + (res.error || '未知错误'));
+  await load();
+}
+async function dismissConflictCase() {
+  if (!conflictDetailId) return;
+  const res = await api('/conflicts/' + encodeURIComponent(conflictDetailId) + '/dismiss', { method: 'POST', body: {} });
+  toast(res.ok ? '案件已忽略' : '操作失败：' + (res.error || '未知错误'));
+  await load();
+}
+async function reopenConflictCase() {
+  if (!conflictDetailId) return;
+  const res = await api('/conflicts/' + encodeURIComponent(conflictDetailId) + '/reopen', { method: 'POST', body: { by: 'user' } });
+  if (res.ok) toast('已撤销裁决' + (res.restored && res.restored.length ? '，恢复了 ' + res.restored.length + ' 张卡片' : ''));
+  else toast('撤销失败：' + (res.error || '未知错误'));
+  await load();
+}
+async function disableConflictCard(id) {
+  const res = await api('/cards/' + id + '/action', { method: 'POST', body: { action: 'disable' } });
+  toast(res.ok ? '卡片已停用' : '停用失败：' + (res.error || '未知错误'));
+  await load();
+}
+async function openCardFromConflict(id) {
+  view = 'cards';
+  selected.clear();
+  candSelected.clear();
+  renderTabs();
+  await load();
+  await openDetail(id);
+}
+function renderStaging() {
+  const box = document.getElementById('items');
+  const detail = document.getElementById('detail');
+  const sessions = state.staging || [];
+  if (!sessions.length) {
+    box.className = 'empty';
+    box.textContent = 'L3 暂存为空';
+    detail.innerHTML = '';
+    return;
+  }
+  box.className = '';
+  box.innerHTML =
+    '<div class="toolbar" style="margin-bottom:8px">' +
+      '<button id="stagingTrim">清理已整理线索</button>' +
+      '<span class="hint">巩固成功后已处理线索会被自动清理；这里是手动兜底。</span>' +
+    '</div>' +
+    sessions.map((s) => {
+    const clues = (s.clues || []).map((c) =>
+      '<div class="why">seq ' + esc(c.seq == null ? '?' : c.seq) + ' · ' + esc(c.at || '') + '：' + esc(c.text) + '</div>').join('');
+    return '<div class="item" style="display:block;cursor:default">' +
+      '<div class="body">会话 ' + esc(String(s.sessionId || '').slice(-8)) + '</div>' +
+      '<div class="meta">更新 ' + esc(s.updated_at || '') + ' · 已整理到 seq ' + esc(s.lastConsolidatedSeq || 0) +
+      ' · 待整理 ' + esc(s.pending || 0) + ' 条</div>' + clues + '</div>';
+  }).join('');
+  const trimBtn = document.getElementById('stagingTrim');
+  if (trimBtn) trimBtn.onclick = () => trimStaging();
+  detail.innerHTML = '<div class="empty">L3 暂存：只读的未巩固线索（原文在 L0 会话日志，丢了可从 L0 重建）。</div>';
+}
+function trimStaging() {
+  api('/staging/trim', { method: 'POST', body: JSON.stringify({ retain: 5 }) }).then((res) => {
+    if (res && res.ok) toast('已清理 ' + (res.removed || 0) + ' 条已整理线索');
+    else toast('清理失败');
+    load();
+  }).catch(() => toast('清理失败'));
+}
+function renderDetail(data) {  const c = data.card || {};
+  const stats = data.stats || {};
+  const src = (c.sources || []).map((s) =>
+    '<div class="quote">' + esc(cleanQuote(s.quote) || '（无引文）') +
+      '<div class="hint">来源会话 ' + esc(s.session_id) + ' · 事件 ' + esc(s.event_seq) + ' · ' + esc(s.occurred_at) + '</div>' +
+    '</div>').join('') || '<div class="hint">无来源（不应该出现）</div>';
+  const tags = (c.topic_keys || []).map((k) => '<span class="tag">' + esc(k) + '</span>').join('') +
+    (c.situation || []).map((k) => '<span class="tag">情境：' + esc(k) + '</span>').join('');
+  let stars = '<span class="hint">重要性：</span>';
+  for (let i = 0; i <= 5; i++) {
+    // P6：当前分值高亮（0=清除，null 视为未评分）。
+    const on =
+      (i === 0 && (c.importance_user === null || c.importance_user === undefined)) ||
+      (i > 0 && c.importance_user === i);
+    stars += '<button data-star="' + i + '"' + (on ? ' class="on"' : '') + '>' + (i === 0 ? '清除' : i + '★') + '</button>';
+  }
+  document.getElementById('detail').innerHTML =
+    '<h2>' + esc(c.type) + ' · ' + esc(c.domain) + '</h2>' +
+    '<div class="row">' +
+      '<span class="tag">' + esc(c.status) + '</span>' +
+      '<span class="tag">confidence: ' + esc(c.confidence) + '</span>' +
+      '<span class="tag">privacy: ' + esc(c.privacy) + '</span>' +
+      '<span class="hint">v' + esc(c.version) + ' · ' + esc(c.updated_at) + '</span>' +
+    '</div>' +
+    '<div class="kv">' +
+      '<div class="k">命题</div><div>' + esc(c.body) + '</div>' +
+      '<div class="k">类型</div><div>' +
+        '<select id="retype-select">' + typeOptionsHtml(c.type) + '</select> ' +
+        '<button data-retype>保存类型</button>' +
+        '<div class="hint">类型是可变标签：改类型会写一条 card.retyped 审计事件（v+1），之后可再改回来。event 按事件日期过期；preference 参与偏好归纳；relation/agreement 进关系域常驻注入。</div>' +
+      '</div>' +
+      '<div class="k">话题</div><div>' + (tags || '（未记录）') + '</div>' +
+      (c.emotion && c.emotion.presence
+        ? '<div class="k">情绪</div><div class="hint">' + esc(c.emotion.presence) +
+            (c.emotion.presence === 'present' ? ' · ' + esc(c.emotion.label || c.emotion.valence) + ' · 强度 ' + esc(c.emotion.intensity) + '/5' : '') +
+            (c.emotion.evidence ? ' · 依据：' + esc(c.emotion.evidence) : '') + '</div>'
+        : '') +
+      '<div class="k">id</div><div class="hint">' + esc(c.id) + '</div>' +
+      '<div class="k">出现</div><div class="hint">注入 ' + (stats.inject_count || 0) + ' 次</div>' +
+      (c.merged_into ? '<div class="k">已合并到</div><div class="hint">' + esc(c.merged_into) + '</div>' : '') +
+    '</div>' +
+    '<div class="row stars">' + stars + '</div>' +
+    '<div class="row">' +
+      '<button class="primary" data-act="disable">停用</button>' +
+      '<button data-act="enable">恢复</button>' +
+      '<button class="danger" data-act="refute">标错</button>' +
+      '<button data-act="delete">删除（可恢复）</button>' +
+      '<button class="danger" data-act="purge">彻底抹除</button>' +
+    '</div>' +
+    '<h2>出处</h2>' + src +
+    ((data.merged_from && data.merged_from.length)
+      ? '<h2>合并记录</h2><div class="hint">本条由 ' + data.merged_from.length + ' 条旧记忆合并而来：' + data.merged_from.map(esc).join('、') + '</div>' +
+        '<div class="hint">抹除本条会级联删除这些原卡；想保留原卡请先「撤销合并」。</div>' +
+        '<div class="row"><button data-act="unmerge">撤销合并（恢复原记忆）</button></div>'
+      : '') +
+    '<h2>原始文件</h2><div class="hint">' + esc(data.path || '') + '</div>';
+  Array.from(document.querySelectorAll('#detail button[data-act]')).forEach((b) => {
+    b.onclick = () => doAction(c.id, b.getAttribute('data-act'));
+  });
+  Array.from(document.querySelectorAll('#detail button[data-star]')).forEach((b) => {
+    b.onclick = () => doAction(c.id, 'star', Number(b.getAttribute('data-star')));
+  });
+  const retypeBtn = document.querySelector('#detail button[data-retype]');
+  if (retypeBtn) {
+    retypeBtn.onclick = async () => {
+      const select = document.getElementById('retype-select');
+      const type = select ? select.value : c.type;
+      if (type === c.type) { toast('类型没有变化'); return; }
+      if (type === 'event') {
+        const form = await askForm('修改类型为事件', [
+          { key: 'event_date', label: '事件日期（YYYY-MM-DD；留空表示时间未知，不按过期处理）', value: '' },
+        ]);
+        if (!form) return;
+        await doRetype(c.id, type, String(form.event_date || '').trim());
+        return;
+      }
+      if (!(await askConfirm('修改类型', '把类型改为 ' + type + '？会写一条审计事件（v+1），之后可以再改回来。'))) return;
+      await doRetype(c.id, type, '');
+    };
+  }
+}
+// 手动合并弹窗：选主记忆 + 可编辑合并后命题 + 理由；低相似度时二次确认（后端 409 → override）。
+function askMerge(cards) {
+  return new Promise((resolve) => {
+    const mask = document.getElementById('modal-mask');
+    const box = document.getElementById('modal');
+    const first = cards[0];
+    box.innerHTML = '<h2>合并记忆</h2>' +
+      '<div class="hint">合并会生成一条新的综合记忆；原来的 ' + cards.length + ' 条标记为 merged（不删除证据，可撤销）。</div>' +
+      '<label class="hint">以哪条作为命题参考（生成后还可以改成一句通顺的）</label>' +
+      cards.map((c, i) =>
+        '<label class="pickrow"><input type="radio" name="mf-primary" value="' + esc(c.id) + '"' + (i === 0 ? ' checked' : '') + '><span class="t">' + esc(c.body) + '</span></label>'
+      ).join('') +
+      '<label class="hint">合并后的命题（不要拼接，改成一句通顺的）</label>' +
+      '<textarea id="mf-body" rows="2">' + esc(first.body) + '</textarea>' +
+      '<label class="hint">合并理由（写进审计事件，可选）</label>' +
+      '<input id="mf-reason" value="" placeholder="例如：同一件事的不同说法（可留空）">' +
+      '<div class="row"><button class="primary" id="modal-ok">合并</button><button id="modal-cancel">取消</button></div>';
+    mask.className = 'modal-mask show';
+    const close = (v) => { mask.className = 'modal-mask'; resolve(v); };
+    document.getElementById('modal-ok').onclick = () => {
+      const picked = document.querySelector('input[name="mf-primary"]:checked');
+      const primaryId = picked ? picked.value : first.id;
+      close({
+        primaryId,
+        mergedIds: cards.filter((c) => c.id !== primaryId).map((c) => c.id),
+        body: document.getElementById('mf-body').value,
+        reason: document.getElementById('mf-reason').value,
+      });
+    };
+    document.getElementById('modal-cancel').onclick = () => close(null);
+    mask.onclick = (e) => { if (e.target === mask) close(null); };
+  });
+}
+async function mergeSelected() {
+  const cards = (state.cards || []).filter((c) => selected.has(c.id));
+  if (cards.length < 2) return;
+  if (new Set(cards.map((c) => c.domain)).size > 1) { toast('只能合并同一域的记忆'); return; }
+  const form = await askMerge(cards);
+  if (!form) return;
+  let res = await api('/cards/merge', { method: 'POST', body: form });
+  if (res._status === 409 && res.code === 'low-similarity') {
+    const go = await askConfirm('关联不明显', res.error + ' 仍然要合并吗？（也可以取消，只建立关联）');
+    if (!go) return;
+    res = await api('/cards/merge', { method: 'POST', body: Object.assign({}, form, { override: true }) });
+  }
+  toast(res.ok ? '已合并' : '合并失败：' + (res.error || '未知错误'));
+  if (res.ok) {
+    selected.clear();
+    await load();
+    if (res.primary && res.primary.id) await openDetail(res.primary.id);
+  }
+}
+// 候选多选合并后接受（v0.3.7 P61-④ / D123；v0.3.12 P96/D133：同域内允许跨类型，类型可在弹窗里改）。
+async function mergeCandidateSelected() {
+  const records = [...candSelected]
+    .map((id) => (state.candidates || []).find((c) => c.id === id))
+    .filter(Boolean);
+  if (records.length < 2) { toast('至少选择 2 条候选'); return; }
+  const domainOf = (type) => (type === 'relation' || type === 'agreement' ? 'relation' : 'user');
+  const domains = new Set(records.map((c) => domainOf(c.type || 'fact')));
+  if (domains.size > 1) { toast('只能合并同一领域（用户/关系）的候选'); return; }
+  // 类型是启发式标签，可能误判/漂移；默认取"含 event→event，否则 preference > agreement > fact"。
+  const types = records.map((c) => c.type || 'fact');
+  const typeOrder = ['event', 'preference', 'agreement', 'relation', 'self', 'fact'];
+  const defaultType = typeOrder.find((t) => types.includes(t)) || 'fact';
+  const typeOptions = [
+    { value: 'fact', label: 'fact 事实（长期有效）' },
+    { value: 'preference', label: 'preference 偏好（参与偏好归纳）' },
+    { value: 'agreement', label: 'agreement 约定（进关系域）' },
+    { value: 'event', label: 'event 事件（会按事件日期过期）' },
+  ];
+  // P70（v0.3.8）：融合档位跟随面板「检索策略」设定，弹窗只读显示，不再每次合并重选。
+  const tiers = ['economy', 'balanced', 'thorough'];
+  const configured = state.settings && state.settings.retrievalEffort;
+  const level = tiers.includes(configured) ? configured : 'balanced';
+  const preview = await api('/candidates/merge-preview', {
+    method: 'POST',
+    body: { ids: records.map((c) => c.id), level, type: defaultType },
+  });
+  if (!preview.ok) { toast('无法合并：' + (preview.error || '未知错误')); return; }
+  if (preview.fallback) toast('模型融合不可用，已回退本地模板');
+  const form = await askForm('合并后接受', [
+    { key: 'claim', label: '合并后的命题（可编辑；融合档位：' + level + '，由面板设定；保存后生成一条 AI 归纳记忆卡）', multiline: true, value: preview.claim || '' },
+    { key: 'type', label: '合并后的类型（同域允许跨类型；类型只影响过期/注入/归纳，之后可随时再改）', options: typeOptions, value: defaultType },
+  ]);
+  if (!form) return;
+  const claim = String(form.claim || '').trim();
+  if (!claim) return;
+  const type = String(form.type || defaultType);
+  const res = await api('/candidates/merge', {
+    method: 'POST',
+    body: { ids: records.map((c) => c.id), claim, type, reason: '手动合并候选（' + level + '）' },
+  });
+  toast(res.ok ? '已合并并转正（' + (res.sourceCount || records.length) + ' 条）' : '合并失败：' + (res.error || '未知错误'));
+  if (res.ok) {
+    candSelected.clear();
+    await load();
+  }
+}
+async function doRetype(id, type, eventDate) {
+  const res = await api('/cards/' + id + '/retype', {
+    method: 'POST',
+    body: { type, event_date: eventDate || undefined, reason: '面板手动修改类型' },
+  });
+  toast(res.ok ? ('类型已改为 ' + type) : ('失败：' + (res.error || '未知错误')));
+  await load();
+  if (res.ok) await openDetail(id);
+}
+async function doAction(id, action, value) {
+  const body = { action };
+  if (action === 'unmerge') {
+    if (!(await askConfirm('撤销合并', '恢复被合并的记忆，主卡命题回滚到合并前。继续？'))) return;
+    const un = await api('/cards/' + id + '/unmerge', { method: 'POST' });
+    toast(un.ok ? '已撤销合并' : '失败：' + (un.error || '未知错误'));
+    await load();
+    if (un.ok) await openDetail(id);
+    return;
+  }
+  if (action === 'refute') {
+    const form = await askForm('标错', [
+      { key: 'reason', label: '标错理由（会记录在审计事件里）', value: '用户否认这条记忆' },
+    ]);
+    if (!form) return;
+    body.reason = String(form.reason || '').trim() || '用户否认这条记忆';
+  }
+  if (action === 'delete' && !(await askConfirm('删除记忆', '逻辑删除，可恢复。继续？'))) return;
+  if (action === 'purge') {
+    // P84：合并结果卡抹除会级联删除被合并原卡（否则原卡 merged_into 悬空、等于丢数据）。
+    const detail = await api('/cards/' + id);
+    const mergedCount = ((detail && (detail.merged_from || detail.merged_sources)) || []).length;
+    body.cascade = mergedCount > 0;
+    if (mergedCount > 0) {
+      const go = await askConfirm('彻底抹除（含被合并原卡）', '这条是合并结果，抹除会连同 ' + mergedCount +
+        ' 条被合并原卡一起删除；如果只是不想要这条综合卡，建议先「撤销合并」。继续？');
+      if (!go) return;
+    }
+    // P81（C 方案）：如实说明残留范围，不再承诺"彻底"。
+    if (!(await askConfirm('彻底抹除', '会删除卡片、历史版本与相关事件；但合并审计与自查记录里可能仍留有原文片段，无法保证绝对不可恢复。继续？'))) return;
+    if (!(await askConfirm('再次确认', '接受上述范围，执行抹除？'))) return;
+  }
+  if (action === 'star') body.value = value === 0 ? null : value;
+  const res = await api('/cards/' + id + '/action', { method: 'POST', body });
+  toast(res.ok ? '已完成' : '失败：' + (res.error || '未知错误'));
+  await load();
+  if (res.ok && action !== 'purge') await openDetail(id);
+  if (res.ok && action === 'purge') {
+    currentId = null;
+    document.getElementById('detail').innerHTML = '<div class="empty">已彻底抹除</div>';
+  }
+}
+// 切 tab 时清空多选（P65：避免候选区的陈旧勾选让"合并所选（N）"计数对不上）。
+document.getElementById('tabCards').onclick = () => { view = 'cards'; selected.clear(); candSelected.clear(); renderTabs(); renderList(); };
+// 「自查记忆」：全库自查（记忆卡 + 候选），结果进「待确认」。放在顶部而不是候选区，避免误解为只查候选。
+document.getElementById('auditBtn').onclick = async () => {
+  const btn = document.getElementById('auditBtn');
+  btn.disabled = true;
+  btn.textContent = '自查中…';
+  // v0.4.8.8（P142/P143）：分批后总耗时可能超过 90 秒，按"批次数 × 单批超时 + 30 秒"估算等待上限。
+  const cfg = state.settings || {};
+  const batchSize = Number(cfg.auditBatchSize) > 0 ? Number(cfg.auditBatchSize) : 12;
+  const timeoutSec = Number(cfg.auditTimeoutSeconds) > 0 ? Number(cfg.auditTimeoutSeconds) : 45;
+  const cardCount = (state.cards || []).filter((c) => c.status === 'active' && c.domain === 'user').length;
+  const candCount = (state.candCounts && state.candCounts.hypothesized) || (state.candidates || []).length;
+  const batches = Math.min(10, Math.max(1, Math.ceil(cardCount / batchSize), Math.ceil(candCount / batchSize)));
+  const waitMs = Math.max(90000, timeoutSec * 1000 * batches + 30000);
+  btn.textContent = '自查中…（最多 ' + Math.ceil(waitMs / 60000) + ' 分钟）';
+  let res;
+  try {
+    res = await Promise.race([
+      api('/audit', { method: 'POST' }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('自查超时（超过 ' + Math.round(waitMs / 60000) + ' 分钟），可稍后重试')), waitMs)),
+    ]);
+  } catch (err) {
+    toast('自查失败：' + (err && err.message ? err.message : '未知错误'));
+    btn.disabled = false;
+    btn.textContent = '自查记忆';
+    return;
+  }
+  toast(res.ok
+    ? (res.empty ? res.message : (res.skipped ? res.message : '自查完成，见「待确认」'))
+    : '自查失败：' + (res.error || '未知错误'));
+  btn.disabled = false;
+  btn.textContent = '自查记忆';
+  await load();
+  if (res.ok && !res.empty) { view = 'candidates'; renderTabs(); renderList(); }
+};
+document.getElementById('tabCandidates').onclick = () => { view = 'candidates'; selected.clear(); candSelected.clear(); renderTabs(); renderList(); };
+// v0.4.0：画像 / 有冲突 / 暂存三个只读视图（不参与多选）。
+document.getElementById('tabL2').onclick = () => { view = 'l2'; renderTabs(); renderList(); };
+document.getElementById('tabUsage').onclick = () => { view = 'usage'; selected.clear(); candSelected.clear(); renderTabs(); renderList(); };
+document.getElementById('tabSettings').onclick = () => { view = 'settings'; selected.clear(); candSelected.clear(); renderTabs(); renderList(); };
+// v0.4.8.4（P136）：有冲突 tab 进入后自动选第一个待处理案件，右侧直接展示详情。
+document.getElementById('tabConflicts').onclick = () => {
+  view = 'conflicts';
+  selected.clear();
+  candSelected.clear();
+  renderTabs();
+  const cases = state.conflicts || [];
+  const first = cases.find((c) => c.status === 'open') || cases[0];
+  if (first) selectConflict(first.id);
+  else renderList();
+};
+document.getElementById('tabStaging').onclick = () => { view = 'staging'; renderTabs(); renderList(); };
+// v0.5.0（D163）：自我 tab——只读展示 + 一键清空。
+document.getElementById('tabSelf').onclick = () => { view = 'self'; selected.clear(); candSelected.clear(); renderTabs(); renderList(); };
+document.getElementById('refresh').onclick = refreshFromDisk;
+document.getElementById('create').onclick = createCard;
+document.getElementById('mergeSelected').onclick = mergeSelected;
+// P71（v0.3.8）：顶部「重新选择/反选」按当前 tab 作用域生效（记忆→卡片勾选，待确认→候选勾选）。
+// P74（v0.3.9）：反选改为真正的差集反转（已选取消、未选选中），并清理不在当前可见集合里的旧勾选。
+document.getElementById('clearSelected').onclick = () => {
+  if (view === 'candidates') candSelected.clear(); else selected.clear();
+  renderList();
+};
+document.getElementById('invertSelected').onclick = () => {
+  if (view === 'candidates') {
+    const visible = visibleCandidates();
+    const ids = new Set(visible.map((c) => c.id));
+    for (const id of [...candSelected]) if (!ids.has(id)) candSelected.delete(id);
+    for (const c of visible) {
+      if (candSelected.has(c.id)) candSelected.delete(c.id); else candSelected.add(c.id);
+    }
+  } else {
+    const visible = visibleCards();
+    const ids = new Set(visible.map((c) => c.id));
+    for (const id of [...selected]) if (!ids.has(id)) selected.delete(id);
+    for (const c of visible) {
+      if (selected.has(c.id)) selected.delete(c.id); else selected.add(c.id);
+    }
+  }
+  renderList();
+};
+document.getElementById('q').oninput = renderList;
+document.getElementById('fdomain').onchange = renderList;
+document.getElementById('fstatus').onchange = renderList;
+for (const key of ['enabled', 'readEnabled', 'writeEnabled']) {
+  document.getElementById(key).onchange = async () => {
+    const patch = {};
+    patch[key] = document.getElementById(key).checked;
+    const res = await api('/settings', { method: 'POST', body: patch });
+    if (!res.ok) toast('设置保存失败：' + (res.error || '未知错误'));
+    else if ((res.skipped || []).length) toast('已保存，但忽略了无效项：' + res.skipped.join('、'));
+    else toast('设置已保存');
+    await load();
+  };
+}
+document.getElementById('effort').onchange = async function () {
+  const res = await api('/settings', { method: 'POST', body: { retrievalEffort: this.value } });
+  if (!res.ok) toast('设置保存失败：' + (res.error || '未知错误'));
+  else if ((res.skipped || []).length) toast('已保存，但忽略了无效项：' + res.skipped.join('、'));
+  else toast('检索力度已保存');
+  await load();
+};
+// v0.4.0：自治档与画像 / 调度开关（D128/D135-D140）。
+async function saveL2Setting(patch, msg) {
+  const res = await api('/settings', { method: 'POST', body: patch });
+  if (!res.ok) toast('设置保存失败：' + (res.error || '未知错误'));
+  else if ((res.skipped || []).length) toast('已保存，但忽略了无效项：' + res.skipped.join('、'));
+  else toast(msg || '设置已保存');
+  await load();
+}
+document.getElementById('autonomy').onchange = function () {
+  saveL2Setting({ memoryAutonomy: this.value }, '记忆操作权限已保存');
+};
+document.getElementById('l2Inject').onchange = function () {
+  saveL2Setting({ l2InjectionEnabled: this.checked }, this.checked ? '已打开画像注入' : '已关闭画像注入');
+};
+document.getElementById('sensitiveRecall').onchange = function () {
+  saveL2Setting({ sensitiveRecallEnabled: this.checked }, this.checked ? '里画像按需注入已打开' : '里画像按需注入已关闭');
+};
+document.getElementById('autoOrganize').onchange = function () {
+  saveL2Setting({ organizeAutoEnabled: this.checked }, this.checked ? '已打开谷时自动整理（需在窗口内且空闲）' : '已关闭自动整理，只保留手动');
+};
+document.getElementById('organizeSettings').onclick = async () => {
+  const s = state.settings || {};
+  // v0.5.0（P140/D162）：显示上一次整理的真实用量（来自 /runs 的 model.usage；旧记录回退估算）。
+  const lastRun = (state.runs || [])[0] || null;
+  let usageHint = '上次整理用量：暂无记录（点一次「自查记忆」后这里会显示实际 token）';
+  if (lastRun) {
+    const u = (lastRun.model && lastRun.model.usage) || null;
+    const uText = u
+      ? `输入 ${u.inputTokens ?? '?'} / 输出 ${u.outputTokens ?? '?'}${u.reasoningTokens ? `（其中推理 ${u.reasoningTokens}）` : ''} / 共 ${u.totalTokens ?? '?'} tokens`
+      : `估算 ${(lastRun.model && lastRun.model.tokens) != null ? lastRun.model.tokens : '?'} tokens（旧记录无 usage）`;
+    const dur = lastRun.duration_ms != null ? ` · ${(lastRun.duration_ms / 1000).toFixed(1)} 秒` : '';
+    const callsText = (lastRun.model && lastRun.model.calls != null) ? ` · ${lastRun.model.calls} 次调用` : '';
+    usageHint = '上次整理用量：' + uText + dur + callsText;
+  }
+  // v0.5.8（D171/§60）：把自查的批次、等待上限和覆盖范围写进弹窗，避免“最多 51 分钟”这种数字吓人。
+  const cardTotal = (state.cards || []).length;
+  const candTotal = (state.candCounts && state.candCounts.hypothesized) || 0;
+  const auditBatch = Number(s.auditBatchSize) || 12;
+  const auditTimeout = Number(s.auditTimeoutSeconds) || 45;
+  const auditBatches = Math.min(10, Math.max(1, Math.ceil(cardTotal / auditBatch), Math.ceil(candTotal / auditBatch)));
+  const auditWait = Math.max(90, auditTimeout * auditBatches + 30);
+  const coverCards = Math.min(cardTotal, auditBatches * auditBatch);
+  const coverCands = Math.min(candTotal, auditBatches * auditBatch);
+  const auditCopy = '自查记忆：每批最多 ' + auditBatch + ' 条（卡片与候选各按此切块），最多 ' + auditBatches +
+    ' 批；单批超时 ' + auditTimeout + ' 秒，整轮最多等约 ' + Math.max(2, Math.ceil(auditWait / 60)) + ' 分钟。' +
+    '当前最多覆盖卡片 ' + coverCards + '/' + cardTotal + '、候选 ' + coverCands + '/' + candTotal +
+    '（超出的留到下次）。自查只生成建议，不会自动接受/忽略候选。';
+  const form = await askForm('整理调度与预算', [
+    { key: 'lastUsage', hint: true, label: usageHint },
+    { key: 'start', label: '每日窗口开始（HH:MM）', value: s.organizeWindowStart || '03:00' },
+    { key: 'end', label: '每日窗口结束（HH:MM）', value: s.organizeWindowEnd || '06:00' },
+    { key: 'idle', label: '空闲多少分钟后才自动整理', value: s.organizeIdleMinutes != null ? s.organizeIdleMinutes : 10 },
+    { key: 'minDays', label: '两次自动整理至少间隔几天', value: s.organizeMinDaysBetween != null ? s.organizeMinDaysBetween : 1 },
+    { key: 'maxRuns', label: '每天最多自动整理几次', value: s.organizeDailyMaxRuns != null ? s.organizeDailyMaxRuns : 1 },
+    { key: 'batch', label: '每轮合并判断最多几对', value: s.mergeBatchSize != null ? s.mergeBatchSize : 10 },
+    { key: 'calls', label: '每轮模型调用上限（次）', value: s.maxModelCalls != null ? s.maxModelCalls : 4 },
+    { key: 'tokens', label: '每轮 token 上限', value: s.maxModelTokens != null ? s.maxModelTokens : 10000 },
+    { key: 'seconds', label: '每轮总时长上限（秒）', value: s.maxModelSeconds != null ? s.maxModelSeconds : 120 },
+    { key: 'thinking', label: '自查记忆时允许模型思考（关闭更快更省；默认关闭）', checkbox: true, value: s.auditThinking === true },
+    { key: 'auditTokens', label: '自查记忆的输出额度（tokens，1000–30000；思考与正文共用，开思考建议 8000+）', value: s.auditMaxTokens != null ? s.auditMaxTokens : 5000 },
+    { key: 'auditTimeout', label: '自查记忆单批超时（秒，10–300；开思考建议 120+）', value: s.auditTimeoutSeconds != null ? s.auditTimeoutSeconds : 45 },
+    { key: 'auditBatch', label: '自查记忆每批最多看多少条（卡片与候选各按此切块，默认 12）', value: s.auditBatchSize != null ? s.auditBatchSize : 12 },
+    { key: 'autoAccept', label: '自动转正高置信候选（默认关；只处理长期 + 逐字原话 + 事实/偏好/约定 + 非敏感）', checkbox: true, value: s.candidateAutoAcceptEnabled === true },
+    { key: 'autoMax', label: '自动转正每天最多几条（1–50，默认 10）', value: s.candidateAutoAcceptDailyMax != null ? s.candidateAutoAcceptDailyMax : 10 },
+    { key: 'auditCopy', hint: true, label: auditCopy },
+  ]);
+  if (!form) return;
+  const num = (value) => Number(String(value).trim());
+  await saveL2Setting({
+    organizeWindowStart: String(form.start).trim(),
+    organizeWindowEnd: String(form.end).trim(),
+    organizeIdleMinutes: num(form.idle),
+    organizeMinDaysBetween: num(form.minDays),
+    organizeDailyMaxRuns: num(form.maxRuns),
+    mergeBatchSize: num(form.batch),
+    maxModelCalls: num(form.calls),
+    maxModelTokens: num(form.tokens),
+    maxModelSeconds: num(form.seconds),
+    auditThinking: Boolean(form.thinking),
+    auditMaxTokens: num(form.auditTokens),
+    auditTimeoutSeconds: num(form.auditTimeout),
+    auditBatchSize: num(form.auditBatch),
+    candidateAutoAcceptEnabled: Boolean(form.autoAccept),
+    candidateAutoAcceptDailyMax: num(form.autoMax),
+  }, '调度与预算已保存');
+};
+// v0.4.8.11（P151）：把前端异常显示到 toast，避免"操作没反应"却毫无线索。
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event && event.reason && (event.reason.message || event.reason);
+  try { toast('操作异常：' + String(reason || '未知异常').slice(0, 120)); } catch { /* toast 自身异常则忽略 */ }
+});
+window.addEventListener('error', (event) => {
+  try { toast('页面异常：' + String((event && event.message) || '未知异常').slice(0, 120)); } catch { /* 忽略 */ }
+});
+// P91：首屏直接 load()；磁盘重读只在用户点「刷新」时做（原来首屏先 POST /api/reload 再 load，重复读盘且和初始化竞态）。
+load();
+</script>
+</body>
+</html>

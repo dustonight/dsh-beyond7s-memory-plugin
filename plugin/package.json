@@ -1,0 +1,50 @@
+{
+  "name": "dsh-beyond7s-memory-plugin",
+  "version": "0.7.0",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "engines": {
+    "dsh": ">=0.2.1-rc.5"
+  },
+  "main": "index.js",
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client",
+    "assets",
+    "locale",
+    "docs",
+    "icon.svg",
+    "cordis.patch.yml",
+    "LICENSE",
+    "README.md"
+  ],
+  "description": "七秒之外（Beyond 7s Memory）：本地长期记忆插件，支持跨会话记忆卡、检索注入、自我区、画像与 SQLite 索引",
+  "scripts": {
+    "test": "node --test test/core.test.mjs test/retrieval.test.mjs test/http.test.mjs test/commands.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "compatibility": {
+      "dshReleases": ">=0.2.1-rc.5"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

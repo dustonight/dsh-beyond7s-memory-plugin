@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "七秒之外",
+    "description": "七秒之外的本地长期记忆：跨会话记忆卡、检索注入、自我区、画像与 SQLite 索引；数据只保存在本机。",
+    "detail": "docs/DETAIL.md"
+  }
+}

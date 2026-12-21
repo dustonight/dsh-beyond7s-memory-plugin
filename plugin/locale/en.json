@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Beyond 7s Memory",
+    "description": "Local long-term memory for DSH (Beyond 7s Memory): cross-session memory cards, retrieval injection, a self area, profiles, and a SQLite index. Data stays on this machine.",
+    "detail": "docs/DETAIL.md"
+  }
+}
