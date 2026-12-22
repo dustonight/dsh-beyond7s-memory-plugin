@@ -2,6 +2,8 @@
 
 **七秒之外**（Beyond 7s Memory，包名 `dsh-beyond7s-memory-plugin`）是本地长期记忆插件（公开测试版，v0.7.0）。给 DeepSeek Harness（DSH）使用：把跨会话看到的内容整理成记忆卡，需要时检索并注入上下文；另带「自我区」、画像和本地 SQLite 搜索索引。所有记忆数据只保存在本机。
 
+交流群：QQ 群「7s+」，群号 **1014991712**。
+
 ## 安装
 
 1. 从 GitHub Releases 下载 `dsh-beyond7s-memory-0.7.0-bundle.zip`，解压到固定目录；安装后不要移动或删除该目录（DSH 的本地目录安装是链接模式）。
