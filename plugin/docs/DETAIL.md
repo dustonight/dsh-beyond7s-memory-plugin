@@ -4,8 +4,8 @@
 
 ## 安装
 
-1. 把压缩包解压到一个**固定目录**，安装后不要移动或删除这个目录。压缩包内已有顶层目录 `dsh-beyond7s-memory-0.7.1/`，不要直接把里面的文件平铺出来。DSH 的本地目录安装是链接模式。
-2. 打开 DSH 的「插件」页面，选择「添加插件」，选中解压出来的 `dsh-beyond7s-memory-0.7.1` 目录。
+1. 把压缩包解压到一个**固定目录**，安装后不要移动或删除这个目录。压缩包内已有顶层目录 `dsh-beyond7s-memory-0.7.2/`，不要直接把里面的文件平铺出来。DSH 的本地目录安装是链接模式。
+2. 打开 DSH 的「插件」页面，选择「添加插件」，选中解压出来的 `dsh-beyond7s-memory-0.7.2` 目录。
 3. 安装完成后，在插件页确认「七秒之外」已出现，并按需启用。
 4. 新开一个会话：会话标题旁会出现「记忆开/关」按钮（切换本会话记忆）；要打开完整记忆面板，在对话里发送 `/memory panel` 获取面板地址，也可以从插件页状态卡查看。
 
@@ -17,19 +17,19 @@ GitHub Release 会同时提供 `.zip` 和同名 `.zip.sha256`。先核对 SHA-25
 
 ```powershell
 # Windows
-certutil -hashfile dsh-beyond7s-memory-0.7.1-bundle.zip SHA256
+certutil -hashfile dsh-beyond7s-memory-0.7.2-bundle.zip SHA256
 ```
 
 ```bash
 # macOS / Linux
-sha256sum dsh-beyond7s-memory-0.7.1-bundle.zip
+sha256sum dsh-beyond7s-memory-0.7.2-bundle.zip
 ```
 
 输出应和 Release 页 `.sha256` 文件里的值一致。
 
 ## 系统要求
 
-- DSH `>= 0.2.1-rc.5`，当前验证版本 `0.3.0-rc.2`（也跑过 `0.3.0-rc.1` 的兼容检查）。
+- DSH `>= 0.2.1-rc.5`，当前验证版本 `0.3.0-rc.5`（历史验证过 `0.3.0-rc.2`；也跑过 `0.3.0-rc.1` 的兼容检查）。
 - 直接使用 DSH 自带运行时。DSH CLI 当前要求 Node.js ≥ 24.9.0；插件使用 Node 24 的 `node:sqlite`，不要用 Node 18/20 手工启动。
 - 不需要第三方运行时依赖。
 

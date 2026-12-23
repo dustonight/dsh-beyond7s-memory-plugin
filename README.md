@@ -1,12 +1,12 @@
 # 七秒之外（dsh-beyond7s-memory-plugin）
 
-> ⚠️ **项目状态：公开测试版（v0.7.1），没有稳定版**
+> ⚠️ **项目状态：公开测试版（v0.7.2），没有稳定版**
 >
-> 接口、配置项、数据格式与面板行为都可能随版本变化。目前只在 DSH `0.3.0-rc.2`（兼容声明 `>=0.2.1-rc.5`）与 Node.js 24 上做过完整验证，**不代表其他 DSH 版本、Node 版本或环境可用**。请勿直接用于生产或重要数据，试用前先备份 `memory/`。
+> 接口、配置项、数据格式与面板行为都可能随版本变化。目前已在 DSH `0.3.0-rc.5` 上完成启动与测试验证（兼容声明 `>=0.2.1-rc.5`，历史验证过 `0.3.0-rc.2`）并使用 Node.js 24；**不代表其他 DSH 版本、Node 版本或环境可用**。请勿直接用于生产或重要数据，试用前先备份 `memory/`。
 
 **七秒之外**（英文名 **Beyond 7s Memory**，包名 `dsh-beyond7s-memory-plugin`）是给 DeepSeek Harness（DSH）用的本地长期记忆插件：把跨会话看到的内容整理成记忆卡，需要时检索并注入上下文；另带「自我区」，用助手自己的回复写日记、做梦和回顾，并把稳定内容整页写成四段自我。
 
-当前版本：**v0.7.1**。
+当前版本：**v0.7.2**。
 
 代码仓库：<https://github.com/dustonight/dsh-beyond7s-memory-plugin>（公开测试版；记忆数据不入库）。
 
@@ -25,14 +25,14 @@
 
 ## 环境要求
 
-- DSH `0.3.0-rc.2` 验证通过；兼容声明 `>=0.2.1-rc.5`。
+- DSH `0.3.0-rc.5` 验证通过（历史验证 `0.3.0-rc.2`）；兼容声明 `>=0.2.1-rc.5`。
 - Node.js：直接使用 DSH 自带运行时。DSH CLI 当前要求 **Node.js ≥ 24.9.0**；插件本身使用 Node 24 的 `node:sqlite`，不要用 Node 18/20 手工启动。
 - 无第三方运行时依赖；SQLite 索引只使用 Node 自带 `node:sqlite`。
 
 ## 安装
 
-1. 从 GitHub Releases 下载 `dsh-beyond7s-memory-0.7.1-bundle.zip`，解压到一个**固定目录**。压缩包内已有顶层目录 `dsh-beyond7s-memory-0.7.1/`，不要直接把里面的文件平铺出来；安装后不要移动或删除该目录（DSH 的本地目录安装是链接模式）。
-2. 打开 DSH 的「插件」页面，选择「添加插件」，选中解压出来的 `dsh-beyond7s-memory-0.7.1` 目录。
+1. 从 GitHub Releases 下载 `dsh-beyond7s-memory-0.7.2-bundle.zip`，解压到一个**固定目录**。压缩包内已有顶层目录 `dsh-beyond7s-memory-0.7.2/`，不要直接把里面的文件平铺出来；安装后不要移动或删除该目录（DSH 的本地目录安装是链接模式）。
+2. 打开 DSH 的「插件」页面，选择「添加插件」，选中解压出来的 `dsh-beyond7s-memory-0.7.2` 目录。
 3. 安装完成后确认「七秒之外」出现，按需启用。
 4. 新开一个会话：会话标题旁会出现「记忆开/关」按钮（用于切换本会话记忆）；要打开完整记忆面板，在对话里发送 `/memory panel` 获取面板地址，也可以从插件页状态卡查看。首次启动会在默认记忆根建空目录和 SQLite 索引，失败时自动回退 `legacy` 检索。
 
@@ -44,12 +44,12 @@ GitHub Release 会同时提供 `.zip` 和同名 `.zip.sha256`。先核对 SHA-25
 
 ```powershell
 # Windows
-certutil -hashfile dsh-beyond7s-memory-0.7.1-bundle.zip SHA256
+certutil -hashfile dsh-beyond7s-memory-0.7.2-bundle.zip SHA256
 ```
 
 ```bash
 # macOS / Linux
-sha256sum dsh-beyond7s-memory-0.7.1-bundle.zip
+sha256sum dsh-beyond7s-memory-0.7.2-bundle.zip
 ```
 
 输出应和 Release 页 `.sha256` 文件里的值一致。
@@ -85,7 +85,7 @@ cd plugin
 node --test test/core.test.mjs test/retrieval.test.mjs test/http.test.mjs test/commands.test.mjs
 ```
 
-当前基线：**194/194**。受限环境若 `node --test` 报 `EPERM: spawn`，加 `--experimental-test-isolation=none`。
+当前基线：**196/196**。受限环境若 `node --test` 报 `EPERM: spawn`，加 `--experimental-test-isolation=none`。
 
 ## 数据与隐私
 

@@ -3338,6 +3338,23 @@ async function withAppliedMemory(initialSettings, fn, options = {}) {
       seq,
       data: { message: { content: [{ type: 'text', text }] } },
     })
+  const emitPreStep = async (text, messageId = `m-${Date.now()}`) => {
+    const handler = (handlers.get('agent/pre-step') || [])[0]
+    assert.ok(handler, '应注册 agent/pre-step 处理器')
+    const message = {
+      id: messageId,
+      role: 'user',
+      content: [{ type: 'text', text }],
+      source: { kind: 'user' },
+    }
+    return handler(
+      {
+        agent: { session: { id: 's1', header: {} } },
+        modelSelection: { provider: 'deepseek', model: 'deepseek-flash' },
+      },
+      async () => ({ kind: 'enter', messages: [message] }),
+    )
+  }
   const paths = {
     l3: path.join(root, 'staging', 'l3', 's1.json'),
     pending: path.join(root, 'self', 'user-digests', 'pending.jsonl'),
@@ -3350,6 +3367,7 @@ async function withAppliedMemory(initialSettings, fn, options = {}) {
       paths,
       emitUser,
       emitAssistant,
+      emitPreStep,
       runCommand: (rawInput) => {
         const command = commands.find((item) => item.name === 'memory')
         assert.ok(command, '应注册 /memory 命令')
@@ -3444,4 +3462,34 @@ test('v0.7.1：总开关关闭时启动清理不删过期 L3；开启时正常�
     },
     { prepare },
   )
+})
+
+test('v0.7.2（D197）：总开关关闭后 pre-step 不再注入 memory-notice（显式记录与解析失败两条路径）', async () => {
+  await withAppliedMemory({}, async ({ runCommand, emitPreStep }) => {
+    const off = await runCommand('off')
+    assert.equal(off.kind, 'success')
+
+    const explicit = await emitPreStep('记住：用户喜欢美式咖啡', 'm-explicit')
+    assert.equal(explicit.kind, 'enter')
+    assert.equal(explicit.messages.length, 1)
+    assert.equal(explicit.messages.some((message) => message.source?.kind === 'memory-notice'), false)
+
+    // 日志里的 capture.miss 形状：普通句子含“记录”，但不是显式记录请求。
+    const miss = await emitPreStep('这是今天的会议记录。', 'm-miss')
+    assert.equal(miss.kind, 'enter')
+    assert.equal(miss.messages.length, 1)
+    assert.equal(miss.messages.some((message) => message.source?.kind === 'memory-notice'), false)
+  })
+})
+
+test('v0.7.2（D197）：总开关开着但写关闭时，显式记录仍给出“写入已关闭”提示', async () => {
+  await withAppliedMemory({}, async ({ runCommand, emitPreStep }) => {
+    const writeOff = await runCommand('write off')
+    assert.equal(writeOff.kind, 'success')
+
+    const decision = await emitPreStep('记住：用户喜欢美式咖啡', 'm-write-off')
+    const notice = decision.messages.find((message) => message.source?.kind === 'memory-notice')
+    assert.ok(notice, '写关闭但总开关仍开时，应保留提示')
+    assert.match(notice.content[0].text, /写入已关闭|记忆写入当前关闭/)
+  })
 })

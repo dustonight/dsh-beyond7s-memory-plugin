@@ -1195,6 +1195,9 @@ export function apply(ctx, config = {}) {
       if (isSubagent && !state.includeSubagents) return decision
       // v0.5.9（D174）：本会话被关掉时，不注入、不记录通知。
       if (!sessionFlags.isEnabled(sessionId)) return decision
+      // v0.7.2（D197）：总开关关闭时完全隐藏（D89）：不注入记忆检索，也不注入
+      // 显式记录提示 / “看起来想让我记住”的解析失败提示。
+      if (state.enabled === false) return decision
       const messages = Array.isArray(decision.messages) ? decision.messages : []
       const last = findRealUserMessage(messages)
       const text = messageText(last)

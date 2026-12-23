@@ -1,17 +1,17 @@
 # 七秒之外
 
-**七秒之外**（Beyond 7s Memory，包名 `dsh-beyond7s-memory-plugin`）是本地长期记忆插件（公开测试版，v0.7.1）。给 DeepSeek Harness（DSH）使用：把跨会话看到的内容整理成记忆卡，需要时检索并注入上下文；另带「自我区」、画像和本地 SQLite 搜索索引。记忆文件和索引只保存在本机。
+**七秒之外**（Beyond 7s Memory，包名 `dsh-beyond7s-memory-plugin`）是本地长期记忆插件（公开测试版，v0.7.2）。给 DeepSeek Harness（DSH）使用：把跨会话看到的内容整理成记忆卡，需要时检索并注入上下文；另带「自我区」、画像和本地 SQLite 搜索索引。记忆文件和索引只保存在本机。
 
 交流群：QQ 群「7s+」，群号 **1014991712**。
 
 ## 安装
 
-1. 从 GitHub Releases 下载 `dsh-beyond7s-memory-0.7.1-bundle.zip`，解压到固定目录。压缩包内已有顶层目录 `dsh-beyond7s-memory-0.7.1/`，不要直接把里面的文件平铺出来；安装后不要移动或删除该目录（DSH 的本地目录安装是链接模式）。
-2. 打开 DSH 的「插件」页面，选择「添加插件」，选中解压后的 `dsh-beyond7s-memory-0.7.1` 目录。
+1. 从 GitHub Releases 下载 `dsh-beyond7s-memory-0.7.2-bundle.zip`，解压到固定目录。压缩包内已有顶层目录 `dsh-beyond7s-memory-0.7.2/`，不要直接把里面的文件平铺出来；安装后不要移动或删除该目录（DSH 的本地目录安装是链接模式）。
+2. 打开 DSH 的「插件」页面，选择「添加插件」，选中解压后的 `dsh-beyond7s-memory-0.7.2` 目录。
 3. 确认「七秒之外」出现，按需启用。
 4. 新开会话后，会话标题旁会出现「记忆开/关」按钮；要打开完整记忆面板，在对话里发送 `/memory panel` 获取面板地址，也可以从插件页状态卡查看。
 
-要求：DSH `>= 0.2.1-rc.5`（当前验证版本 `0.3.0-rc.2`），直接使用 DSH 自带运行时；DSH CLI 当前要求 Node.js ≥ 24.9.0（插件使用 Node 24 的 `node:sqlite`，不要用 Node 18/20 手工启动）；不需要第三方运行时依赖。
+要求：DSH `>= 0.2.1-rc.5`（当前验证版本 `0.3.0-rc.5`，历史验证过 `0.3.0-rc.2`），直接使用 DSH 自带运行时；DSH CLI 当前要求 Node.js ≥ 24.9.0（插件使用 Node 24 的 `node:sqlite`，不要用 Node 18/20 手工启动）；不需要第三方运行时依赖。
 
 ## 数据与卸载
 
