@@ -4,7 +4,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -23,6 +23,8 @@ import { UsageStore, buildUsageRow, summarizeUsage } from '../lib/usage.js'
 import { SessionFlags } from '../lib/sessionFlags.js'
 import { autoAcceptCheck, triageCandidate, triageCandidates, beijingDay } from '../lib/triage.js'
 import { classifyCandidate, filterIgnoreCandidates, classifyExplicitCandidate } from '../lib/candidateFilter.js'
+import { apply } from '../index.js'
+import { isWriteAllowed } from '../lib/writeGate.js'
 
 // ---------- v0.5.0（P140/D162）：后台调用 usage 采集 ----------
 
@@ -3241,4 +3243,205 @@ test('v0.5.14（P1）：子代理判定认 header.origin / delegationDepth', () 
   assert.equal(isSubagentSession({ header: {} }), false)
   assert.equal(isSubagentSession({ header: { origin: 'subagent' } }, true), false)
   assert.equal(isSubagentSession(null), false)
+})
+
+// ---------- v0.7.1（外部测试反馈）：总开关/写开关关闭后必须停止自动落盘 ----------
+
+test('v0.7.1：isWriteAllowed 检查总开关、写开关和会话开关', () => {
+  assert.equal(isWriteAllowed({ enabled: true, writeEnabled: true }), true)
+  assert.equal(isWriteAllowed({ enabled: false, writeEnabled: true }), false)
+  assert.equal(isWriteAllowed({ enabled: true, writeEnabled: false }), false)
+  assert.equal(isWriteAllowed({ enabled: false, writeEnabled: false }), false)
+  assert.equal(isWriteAllowed(null), false)
+
+  const flags = { isEnabled: (id) => id !== 'session-off' }
+  assert.equal(isWriteAllowed({ enabled: true, writeEnabled: true }, 'session-on', flags), true)
+  assert.equal(isWriteAllowed({ enabled: true, writeEnabled: true }, 'session-off', flags), false)
+  assert.equal(isWriteAllowed({ enabled: false, writeEnabled: true }, 'session-on', flags), false)
+})
+
+async function waitForFile(file, timeoutMs = 2000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    try {
+      await readFile(file)
+      return true
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+  return false
+}
+
+async function waitForAbsent(file, timeoutMs = 2000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    try {
+      await readFile(file)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    } catch (err) {
+      if (err.code === 'ENOENT') return true
+      throw err
+    }
+  }
+  return false
+}
+
+async function withAppliedMemory(initialSettings, fn, options = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'dsh-memory-apply-'))
+  await writeFile(
+    path.join(root, 'settings.json'),
+    JSON.stringify({ searchIndexBackend: 'legacy', ...initialSettings }),
+    'utf8',
+  )
+  if (options.prepare) await options.prepare({ root })
+  const handlers = new Map()
+  const disposers = []
+  const commands = []
+  const effect = (register) => {
+    const dispose = register()
+    if (typeof dispose === 'function') disposers.push(dispose)
+  }
+  const ctx = {
+    on(type, handler) {
+      handlers.set(type, [...(handlers.get(type) || []), handler])
+    },
+    effect,
+    inject(names, register) {
+      const scope = {
+        commands: {
+          register(def) {
+            commands.push(def)
+            return () => {}
+          },
+        },
+        effect,
+      }
+      register(scope)
+    },
+    get() {
+      return null
+    },
+    logger: { info() {}, warn() {} },
+  }
+  apply(ctx, { memoryRoot: root })
+  const emit = async (type, ...args) => {
+    for (const handler of handlers.get(type) || []) await handler(...args)
+  }
+  const session = { id: 's1', header: {} }
+  const emitUser = (seq, text) =>
+    emit('session/event', session, { type: 'user/message', seq, data: { text } })
+  const emitAssistant = (seq, text) =>
+    emit('session/event', session, {
+      type: 'assistant/message',
+      seq,
+      data: { message: { content: [{ type: 'text', text }] } },
+    })
+  const paths = {
+    l3: path.join(root, 'staging', 'l3', 's1.json'),
+    pending: path.join(root, 'self', 'user-digests', 'pending.jsonl'),
+    sample: path.join(root, 'self', 'samples', 's1.jsonl'),
+    cursor: path.join(root, 'staging', 'observe-s1.json'),
+  }
+  try {
+    await fn({
+      root,
+      paths,
+      emitUser,
+      emitAssistant,
+      runCommand: (rawInput) => {
+        const command = commands.find((item) => item.name === 'memory')
+        assert.ok(command, '应注册 /memory 命令')
+        return command.handler({ rawInput })
+      },
+    })
+  } finally {
+    while (disposers.length) {
+      try {
+        disposers.pop()()
+      } catch {
+        /* 测试清理不覆盖原始失败 */
+      }
+    }
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+test('v0.7.1：/memory off 后用户/助手消息不再写 L3、摘要指针和自我样本', async () => {
+  await withAppliedMemory({}, async ({ paths, emitUser, emitAssistant, runCommand }) => {
+    const result = await runCommand('off')
+    assert.equal(result.kind, 'success')
+    assert.match(result.text, /总开关已关闭/)
+
+    await emitUser(1, '我养了一只猫，它叫年糕。')
+    await emitAssistant(2, '年糕这个名字很可爱。')
+    await new Promise((resolve) => setTimeout(resolve, 120))
+
+    assert.equal(await waitForFile(paths.l3, 100), false)
+    assert.equal(await waitForFile(paths.pending, 100), false)
+    assert.equal(await waitForFile(paths.sample, 100), false)
+    assert.equal(await waitForFile(paths.cursor, 100), false)
+  })
+})
+
+test('v0.7.1：/memory write off 后用户/助手消息不再写 L3、摘要指针和自我样本', async () => {
+  await withAppliedMemory({}, async ({ paths, emitUser, emitAssistant, runCommand }) => {
+    const result = await runCommand('write off')
+    assert.equal(result.kind, 'success')
+    assert.match(result.text, /写入.*关闭/)
+
+    await emitUser(1, '我养了一只猫，它叫年糕。')
+    await emitAssistant(2, '年糕这个名字很可爱。')
+    await new Promise((resolve) => setTimeout(resolve, 120))
+
+    assert.equal(await waitForFile(paths.l3, 100), false)
+    assert.equal(await waitForFile(paths.pending, 100), false)
+    assert.equal(await waitForFile(paths.sample, 100), false)
+    assert.equal(await waitForFile(paths.cursor, 100), false)
+  })
+})
+
+test('v0.7.1：默认开启时用户/助手消息仍正常落盘（正例对照）', async () => {
+  await withAppliedMemory({}, async ({ paths, emitUser, emitAssistant }) => {
+    await emitUser(1, '我养了一只猫，它叫年糕。')
+    assert.equal(await waitForFile(paths.l3), true, 'L3 应写入用户消息')
+    assert.equal(await waitForFile(paths.pending), true, '摘要指针应写入待整理')
+
+    await emitAssistant(2, '年糕这个名字很可爱。')
+    assert.equal(await waitForFile(paths.sample), true, '自我样本应写入助手消息')
+  })
+})
+
+test('v0.7.1：总开关关闭时启动清理不删过期 L3；开启时正常清理', async () => {
+  const oldRecord = {
+    sessionId: 'old',
+    clues: [{ seq: 1, kind: 'user', text: '很久以前的话', at: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString() }],
+    updated_at: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(),
+    lastConsolidatedSeq: 0,
+  }
+  const prepare = async ({ root }) => {
+    const dir = path.join(root, 'staging', 'l3')
+    await mkdir(dir, { recursive: true })
+    await writeFile(path.join(dir, 'old.json'), JSON.stringify(oldRecord), 'utf8')
+  }
+
+  await withAppliedMemory(
+    { enabled: false, l3MaxAgeDays: 1 },
+    async ({ root, runCommand }) => {
+      await runCommand('status')
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      assert.equal(await waitForFile(path.join(root, 'staging', 'l3', 'old.json'), 100), true)
+    },
+    { prepare },
+  )
+
+  await withAppliedMemory(
+    { l3MaxAgeDays: 1 },
+    async ({ root, runCommand }) => {
+      await runCommand('status')
+      assert.equal(await waitForAbsent(path.join(root, 'staging', 'l3', 'old.json')), true)
+    },
+    { prepare },
+  )
 })

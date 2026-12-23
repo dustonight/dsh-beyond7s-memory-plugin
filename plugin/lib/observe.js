@@ -403,7 +403,7 @@ export class CandidateStore {
  * @param {(input:{system:string,prompt:string,provider:string,model:string,signal?:AbortSignal}) => Promise<string>} deps.complete
  * @param {(event:string, extra?:object) => void} [deps.log]
  */
-export function createObserver({ candidateStore, cardStore = null, complete, log = () => {} }) {
+export function createObserver({ candidateStore, cardStore = null, complete, log = () => {}, canWrite = null }) {
   return {
     async observe({
       sessionId,
@@ -414,6 +414,7 @@ export function createObserver({ candidateStore, cardStore = null, complete, log
       maxCandidates = DEFAULT_MAX_CANDIDATES,
       retryDelayMs = 800,
     }) {
+      const allowed = () => typeof canWrite !== 'function' || canWrite(sessionId) !== false
       const cap = clampMaxCandidates(maxCandidates)
       // v0.5.0（P157）：统一成结构化条目——保留 seq 与 evidenceText；纯字符串输入也兼容。
       const entries = (Array.isArray(lines) ? lines : [])
@@ -482,6 +483,10 @@ export function createObserver({ candidateStore, cardStore = null, complete, log
         log('observe.filtered', { count: detail.filteredCount })
         return []
       }
+      if (!allowed()) {
+        log('observe.aborted', { reason: 'write-disabled' })
+        return null
+      }
       const saved = []
       const ignored = []
       let deduped = 0
@@ -493,6 +498,7 @@ export function createObserver({ candidateStore, cardStore = null, complete, log
       }
       const activeCards = cardStore && typeof cardStore.listCards === 'function' ? cardStore.listCards({ status: 'active' }) : []
       const recordAudit = async (claimId, type, data) => {
+        if (!allowed()) return
         try {
           if (cardStore && typeof cardStore.recordEvent === 'function') {
             await cardStore.recordEvent(claimId, type, data)
@@ -502,6 +508,10 @@ export function createObserver({ candidateStore, cardStore = null, complete, log
         }
       }
       for (const candidate of detail.candidates) {
+        if (!allowed()) {
+          log('observe.aborted', { reason: 'write-disabled' })
+          return null
+        }
         // v0.5.0（P157/CR-2）：把 quote 映射回具体 event seq，作为 L1 指针（旧实现写死 event_seq:0）。
         const quoteNorm = stripQuoteWrappers(candidate.quote)
         if (quoteNorm) {
@@ -559,6 +569,10 @@ export function createObserver({ candidateStore, cardStore = null, complete, log
       // 只改状态，不删除；命中项仍可在面板「已忽略」恢复。
       let rechecked = 0
       for (const item of filterIgnoreCandidates(existing)) {
+        if (!allowed()) {
+          log('observe.aborted', { reason: 'write-disabled' })
+          return null
+        }
         if (ignored.some((entry) => entry.id === item.id)) continue
         const at = nowIso()
         try {

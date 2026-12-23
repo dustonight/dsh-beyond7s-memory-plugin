@@ -1,12 +1,12 @@
 # 七秒之外（dsh-beyond7s-memory-plugin）
 
-> ⚠️ **项目状态：公开测试版（v0.7.0），没有稳定版**
+> ⚠️ **项目状态：公开测试版（v0.7.1），没有稳定版**
 >
 > 接口、配置项、数据格式与面板行为都可能随版本变化。目前只在 DSH `0.3.0-rc.2`（兼容声明 `>=0.2.1-rc.5`）与 Node.js 24 上做过完整验证，**不代表其他 DSH 版本、Node 版本或环境可用**。请勿直接用于生产或重要数据，试用前先备份 `memory/`。
 
 **七秒之外**（英文名 **Beyond 7s Memory**，包名 `dsh-beyond7s-memory-plugin`）是给 DeepSeek Harness（DSH）用的本地长期记忆插件：把跨会话看到的内容整理成记忆卡，需要时检索并注入上下文；另带「自我区」，用助手自己的回复写日记、做梦和回顾，并把稳定内容整页写成四段自我。
 
-当前版本：**v0.7.0**。
+当前版本：**v0.7.1**。
 
 代码仓库：<https://github.com/dustonight/dsh-beyond7s-memory-plugin>（公开测试版；记忆数据不入库）。
 
@@ -21,22 +21,38 @@
 - **性格基底**：用户可写的 500 字以内方向，只进自我任务提示词，不写记忆卡、不参与检索。
 - **SQLite 搜索索引**：默认 `sqlite`，只索引卡片；启动全量重建、卡片变更增量同步、手动重建，失败回退 `legacy`；FTS5 trigram + 1–2 字 LIKE 兜底。
 - **面板**：记忆、待确认、画像、有冲突、暂存、自我、用量、设置。
-- **数据本地**：记忆数据保存在本机 `<DSH_HOME>/memory`，不上传云端。
+- **数据本地**：记忆数据保存在本机 `<DSH_HOME>/memory`；插件自己不运营云端存储。后台整理/日记/观察会调用你在 DSH 中配置的模型服务（详见「数据与隐私」）。
 
 ## 环境要求
 
 - DSH `0.3.0-rc.2` 验证通过；兼容声明 `>=0.2.1-rc.5`。
-- Node.js **24 或更高**（`node:sqlite` 默认可用；Node 22.5–23.3 需要 `--experimental-sqlite`，本插件不保证）。
+- Node.js：直接使用 DSH 自带运行时。DSH CLI 当前要求 **Node.js ≥ 24.9.0**；插件本身使用 Node 24 的 `node:sqlite`，不要用 Node 18/20 手工启动。
 - 无第三方运行时依赖；SQLite 索引只使用 Node 自带 `node:sqlite`。
 
 ## 安装
 
-1. 从 GitHub Releases 下载 `dsh-beyond7s-memory-0.7.0-bundle.zip`，解压到一个**固定目录**。安装后不要移动或删除该目录；DSH 的本地目录安装是链接模式。
-2. 打开 DSH 的「插件」页面，选择「添加插件」，选中解压出来的 `dsh-beyond7s-memory-0.7.0` 目录。
+1. 从 GitHub Releases 下载 `dsh-beyond7s-memory-0.7.1-bundle.zip`，解压到一个**固定目录**。压缩包内已有顶层目录 `dsh-beyond7s-memory-0.7.1/`，不要直接把里面的文件平铺出来；安装后不要移动或删除该目录（DSH 的本地目录安装是链接模式）。
+2. 打开 DSH 的「插件」页面，选择「添加插件」，选中解压出来的 `dsh-beyond7s-memory-0.7.1` 目录。
 3. 安装完成后确认「七秒之外」出现，按需启用。
-4. 新开一个会话，检查「记忆面板」入口；首次启动会在默认记忆根建空目录和 SQLite 索引，失败时自动回退 `legacy` 检索。
+4. 新开一个会话：会话标题旁会出现「记忆开/关」按钮（用于切换本会话记忆）；要打开完整记忆面板，在对话里发送 `/memory panel` 获取面板地址，也可以从插件页状态卡查看。首次启动会在默认记忆根建空目录和 SQLite 索引，失败时自动回退 `legacy` 检索。
 
 不需要手工改 profile 的 `cordis.patch.yml`，也不要把插件目录复制到别处。
+
+### 校验下载文件
+
+GitHub Release 会同时提供 `.zip` 和同名 `.zip.sha256`。先核对 SHA-256 再解压：
+
+```powershell
+# Windows
+certutil -hashfile dsh-beyond7s-memory-0.7.1-bundle.zip SHA256
+```
+
+```bash
+# macOS / Linux
+sha256sum dsh-beyond7s-memory-0.7.1-bundle.zip
+```
+
+输出应和 Release 页 `.sha256` 文件里的值一致。
 
 ### 避免双挂与旧工作区迁移
 
@@ -52,6 +68,7 @@
 - 需要保留记忆：先备份整个 `memory/`；不需要再手动删除该目录。
 - 恢复：把备份的 `memory/` 放回原位置，再重新安装/启用插件。
 - 升级：先备份 `memory/`，再用新 bundle 覆盖安装；升级后核对插件页版本与面板状态。
+- 卸载后如果安装目录或 profile 链接有残留：只要插件页已移除，不影响重新安装；确认 DSH 已完全退出后，可手动删除残留的**插件安装目录**（不要删 `<DSH_HOME>/memory`）。该残留可能与宿主或 pnpm 的链接管理有关，报告里已记录。
 
 ## 出问题时
 
@@ -68,11 +85,12 @@ cd plugin
 node --test test/core.test.mjs test/retrieval.test.mjs test/http.test.mjs test/commands.test.mjs
 ```
 
-当前基线：**189/189**。受限环境若 `node --test` 报 `EPERM: spawn`，加 `--experimental-test-isolation=none`。
+当前基线：**194/194**。受限环境若 `node --test` 报 `EPERM: spawn`，加 `--experimental-test-isolation=none`。
 
 ## 数据与隐私
 
 - `memory/` 是本机的个人记忆数据，不随仓库分发，也不随源码包上传。
+- 插件自己不运营云端存储，也不会把记忆主动上传到插件服务器；但日记、做梦、回顾、观察、整理等后台功能会调用你在 DSH 中配置的模型服务，相关对话片段会发送给该模型提供方并按其实施的隐私政策处理。"数据本地"指记忆文件、索引和日志保存在本机，不等于"全程不联网"。
 - 仓库不包含任何 API Key 或账号凭据；文档中的本机路径使用 `C:\Users\<用户>\...` 或 `~/...` 占位。
 - 公开版只保留插件源码、面向用户的说明和脱敏后的测试；内部开发记录、验收报告、个人档案与真实截图不包含在公开仓库中。
 - 面板/HTTP 只监听回环地址；`Origin: null`（如 file:// 页面）会被拒绝（403）。

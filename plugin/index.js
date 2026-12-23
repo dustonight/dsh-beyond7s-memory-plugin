@@ -52,6 +52,7 @@ import { versionLine } from './lib/version.js'
 import { UsageStore, buildUsageRow } from './lib/usage.js'
 import { SessionFlags } from './lib/sessionFlags.js'
 import { createSearchIndexManager } from './lib/indexManager.js'
+import { isWriteAllowed } from './lib/writeGate.js'
 
 export const name = 'dsh-memory'
 export const inject = ['systemPrompt']
@@ -96,8 +97,19 @@ export function apply(ctx, config = {}) {
   const usageStore = new UsageStore({ root })
   // v0.5.9（D174）：会话级记忆开关；只记关闭的会话，默认开。
   const sessionFlags = new SessionFlags({ root })
+  const writeAllowed = (state, sessionId = null) => isWriteAllowed(state, sessionId, sessionFlags)
   // v0.5.15（D182）：可重建 SQLite 搜索索引；默认 sqlite，失败运行时回退 legacy。
   const searchIndex = createSearchIndexManager({ root, store, settings, log: (type, data) => debug(type, data) })
+  if (typeof ctx.effect === 'function') {
+    // 插件卸载/测试清理时关闭 SQLite 句柄，避免 Windows 上仍占用 search.sqlite 导致无法删除临时目录。
+    ctx.effect(() => () => {
+      try {
+        searchIndex.close()
+      } catch {
+        /* 句柄已关闭时不覆盖卸载流程 */
+      }
+    })
+  }
   let readyError = null
   const initAll = () => Promise.all([store.init(), settings.load(), candidates.init(), reviews.init(), l3.init(), l2.init(), conflicts.init(), selfStore.init(), userDigests.init(), usageStore.init(), sessionFlags.init()]).then(async () => {
     // 启动全量重建：索引是派生物，每次启动都从卡片重建，避免旧索引与真相漂移。
@@ -419,6 +431,7 @@ export function apply(ctx, config = {}) {
 
   // 写日记/做梦前补摘要：成功多少卡、失败多少条都只记日志，绝不阻断主任务。
   async function ensureUserDigests(state) {
+    if (!writeAllowed(state)) return { cards: [], added: 0, failed: 0, usage: null }
     const limit = Math.max(1, Math.min(20, Number(state.selfDigestMaxMessages) || 20))
     const recentCards = await userDigests.recent({ limit })
     const pending = await userDigests.pending({ limit })
@@ -463,6 +476,7 @@ export function apply(ctx, config = {}) {
         usageKind: 'self.digest',
       })
       const { text, usage } = normalizeCompletion(result)
+      if (!writeAllowed(settings.get())) return { cards: recentCards, added: 0, failed, usage }
       const parsed = parseDigestOutput(text, built.used)
       if (!parsed.records.length) {
         debug('self.digest.failed', { reason: 'no_valid_records', invalid: parsed.invalid, raw: parsed.rawCount, chars: String(text || '').length })
@@ -535,7 +549,7 @@ export function apply(ctx, config = {}) {
   const maybeOrganize = async (trigger) => {
     if (organizeState.running) return false
     const state = settings.get()
-    if (!state.organizeAutoEnabled || !state.writeEnabled) return false
+    if (!state.organizeAutoEnabled || !writeAllowed(state)) return false
     if (!(await hasOrganizableContent())) return false
     organizeState.running = true
     try {
@@ -553,6 +567,7 @@ export function apply(ctx, config = {}) {
   let selfTaskRunning = false
   async function runSelfTask(kind, trigger = 'manual') {
     const state = settings.get()
+    if (state.enabled === false) return { ok: false, kind, error: '记忆总开关已关闭' }
     if (state.selfAreaEnabled === false) return { ok: false, kind, error: '自我区已关闭' }
     if (state.writeEnabled === false) return { ok: false, kind, error: '记忆写入已关闭' }
     if (selfTaskRunning) return { ok: false, kind, error: '自我任务正在运行，请稍后再试' }
@@ -605,6 +620,13 @@ export function apply(ctx, config = {}) {
         usageKind: `self.${key}`,
       })
       const { text, usage: firstUsage } = normalizeCompletion(result)
+      if (!writeAllowed(settings.get())) {
+        return {
+          ok: false,
+          kind: key,
+          error: settings.get().enabled === false ? '记忆总开关已关闭' : '记忆写入已关闭',
+        }
+      }
       let usage = firstUsage
       const body = String(text || '').trim()
       if (!body) {
@@ -644,6 +666,9 @@ export function apply(ctx, config = {}) {
           await selfStore.markTask(key, { ok: false, truncated: false, adapted: false })
           debug('self.task.parse_failed', { kind: key, reason: parsed.reason || 'invalid', head: parsed.head || '' })
           return { ok: false, kind: key, error: parsed.reason === 'incomplete-sections' ? '自我回顾四段不完整（已记录，不降量，可稍后重试）' : '自我回顾输出格式不对（已记录，不降量，可稍后重试）' }
+        }
+        if (!writeAllowed(settings.get())) {
+          return { ok: false, kind: key, error: settings.get().enabled === false ? '记忆总开关已关闭' : '记忆写入已关闭' }
         }
         let archived = 0
         if (parsed.sections) {
@@ -697,6 +722,9 @@ export function apply(ctx, config = {}) {
         }
       }
       if (!finalBody.trim()) finalBody = requested.body || body
+      if (!writeAllowed(settings.get())) {
+        return { ok: false, kind: key, error: settings.get().enabled === false ? '记忆总开关已关闭' : '记忆写入已关闭' }
+      }
       debug('self.task', { kind: key, trigger, chars: finalBody.length, usage, digest: digestInfo.added, deepRead })
       await selfStore.addJournal(key, finalBody)
       await selfStore.appendObservation({ kind: key, chars: finalBody.length, usage, deepRead })
@@ -718,28 +746,37 @@ export function apply(ctx, config = {}) {
     .then(async () => {
       // v0.4.5（P108/D141）：启动时清理过期 L3 会话。L3 只是线索缓存（原文在 L0，可重建），
       // 长期不被巩固的会话不应无限留在暂存区；清理失败不阻塞启动。
-      try {
-        const initial = settings.get()
-        const maxAge = Number(initial.l3MaxAgeDays)
-        const pruned = await l3.prune({ maxAgeDays: Number.isFinite(maxAge) && maxAge > 0 ? maxAge : 60 })
-        if (pruned.removed > 0) debug('l3.pruned', pruned)
-      } catch (err) {
-        debug('l3.prune.failed', { error: String(err && err.message ? err.message : err) })
-      }
-      // v0.5.0 阶段 5（D164）：助手样本只保留最近 6 个会话 / 14 天，避免自我区样本无限增长。
-      try {
-        if (settings.get().selfAreaEnabled !== false) {
-          const result = await selfStore.pruneSamples({ maxAgeDays: 14, keepSessions: 6 })
-          if (result.removed > 0) debug('self.samples.pruned', result)
+      const initial = settings.get()
+      if (!writeAllowed(initial)) {
+        // 用户明确关闭总开关/写入时，启动清理也不能删文件或写游标。
+        debug('startup.prune.skipped', {
+          reason: initial.enabled === false ? 'enabled-disabled' : 'write-disabled',
+        })
+      } else {
+        try {
+          const maxAge = Number(initial.l3MaxAgeDays)
+          const pruned = await l3.prune({ maxAgeDays: Number.isFinite(maxAge) && maxAge > 0 ? maxAge : 60 })
+          if (pruned.removed > 0) debug('l3.pruned', pruned)
+        } catch (err) {
+          debug('l3.prune.failed', { error: String(err && err.message ? err.message : err) })
         }
-      } catch (err) {
-        debug('self.samples.prune.failed', { error: String(err && err.message ? err.message : err) })
+        // v0.5.0 阶段 5（D164）：助手样本只保留最近 6 个会话 / 14 天，避免自我区样本无限增长。
+        try {
+          if (initial.selfAreaEnabled !== false) {
+            const result = await selfStore.pruneSamples({ maxAgeDays: 14, keepSessions: 6 })
+            if (result.removed > 0) debug('self.samples.pruned', result)
+          }
+        } catch (err) {
+          debug('self.samples.prune.failed', { error: String(err && err.message ? err.message : err) })
+        }
       }
       const state = settings.get()
-      if (!state.organizeAutoEnabled || !state.writeEnabled) {
+      if (!state.organizeAutoEnabled || !writeAllowed(state)) {
         // v0.4.6（P112）：自动整理关闭时启动扫描不执行，记一条 skipped，避免"没有日志"被当成"没有运行"。
         debug('organize.startupScan.skipped', {
-          reason: !state.organizeAutoEnabled ? 'auto-disabled' : 'write-disabled',
+          reason: !state.organizeAutoEnabled
+            ? 'auto-disabled'
+            : state.enabled === false ? 'enabled-disabled' : 'write-disabled',
         })
         return
       }
@@ -752,7 +789,7 @@ export function apply(ctx, config = {}) {
   const organizeTimer = setInterval(async () => {
     try {
       const state = settings.get()
-      if (!state.organizeAutoEnabled || !state.writeEnabled) return
+      if (!state.organizeAutoEnabled || !writeAllowed(state)) return
       if (!inOrganizeWindow(state)) return
       if (organizeState.lastRunDay === localDay()) return
       const idleMs = Math.max(0, Number(state.organizeIdleMinutes) || 0) * 60_000
@@ -777,7 +814,7 @@ export function apply(ctx, config = {}) {
   const selfTimer = setInterval(async () => {
     try {
       const state = settings.get()
-      if (state.selfAreaEnabled === false || state.writeEnabled === false) return
+      if (state.selfAreaEnabled === false || !writeAllowed(state)) return
       if (!isActiveNow(state).active) return
       const selfState = selfStore.read()
       for (const kind of ['diary', 'dream', 'review']) {
@@ -934,6 +971,7 @@ export function apply(ctx, config = {}) {
     cardStore: store,
     log: debug,
     complete: (args) => complete({ ...args, usageKind: 'observe' }),
+    canWrite: (sessionId) => writeAllowed(settings.get(), sessionId),
   })
 
   // 记录当前模型路由（观察器复用），并原样放行 waterfall。
@@ -978,6 +1016,7 @@ export function apply(ctx, config = {}) {
   }
 
   async function saveCursor(sessionId, lastObservedSeq, pendingUser = 0) {
+    if (!writeAllowed(settings.get(), sessionId)) return
     await ensureDir(cursorDir)
     await atomicWrite(
       cursorFile(sessionId),
@@ -1049,7 +1088,7 @@ export function apply(ctx, config = {}) {
 
   async function runObservation(sessionId, { reason = 'count', final = false } = {}) {
     const state = settings.get()
-    if (!state.enabled || !state.writeEnabled || state.observeEnabled === false) return false
+    if (!writeAllowed(state, sessionId) || state.observeEnabled === false) return false
    const record = observeStates.get(sessionId)
     if (!record || record.observing || record.pendingUser < 1) return false
     if (final) {
@@ -1085,6 +1124,10 @@ export function apply(ctx, config = {}) {
         model: lastRoute.model,
         maxCandidates: clampMaxCandidates(state.observeMaxCandidates),
       })
+      if (!writeAllowed(settings.get(), sessionId)) {
+        debug('observe.aborted', { reason: 'write-disabled', session: String(sessionId).slice(-8) })
+        return false
+      }
       if (result === null) {
         // 观察没有完成（调用失败/被中断）：保留游标和未观察计数，等下次触发再试。
         debug('observe.not-completed', { reason, pending: record.pendingUser })
@@ -1274,8 +1317,8 @@ export function apply(ctx, config = {}) {
       const state = settings.get()
       const sessionId = (session && session.id) || event.sessionId || 'unknown'
       // v0.5.9（D174）：本会话被关掉时，捕获、观察、自我样本、摘要指针全部跳过；
-      // 已有记忆保留，其他会话不受影响。
-      if (!sessionFlags.isEnabled(sessionId)) return
+      // 已有记忆保留，其他会话不受影响。总开关/写开关也走同一个闸门，避免“关闭后仍落盘”。
+      if (!writeAllowed(state, sessionId)) return
       // v0.5.14.1：子代理会话整段跳过。此前只跳过摘要/L3/显式捕获，
       // 消息仍会进入观察缓冲并触发 runObservation，导致子代理内容污染候选区。
       const isSubagent = isSubagentSession(session, state.includeSubagents)
